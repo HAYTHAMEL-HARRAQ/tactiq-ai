@@ -30,7 +30,7 @@ make install serve        # http://127.0.0.1:8000, SQLite and uploads in ./data
 Or with PostgreSQL and a separate worker:
 
 ```bash
-docker compose up --build # http://localhost:8000
+docker compose up --build # http://localhost:8100
 ```
 
 ## How it works
@@ -193,6 +193,13 @@ What video alone cannot give:
 The match table is also the job queue (`SKIP LOCKED` on PostgreSQL). `tactiq serve` runs a
 worker thread inside the server; with `TACTIQ_WORKER=external`, `tactiq worker` runs in its own
 process, as in `docker-compose.yml`.
+
+## Hosting on your own server
+
+`.github/workflows/deploy-vps.yml` copies the repo to the Contabo VPS over SSH and starts
+`docker-compose.yml` there, on every push to main or by hand from the Actions tab. It needs the
+repository secret `VPS_PASSWORD`. The site is then at `http://144.91.92.37:8100`; set the repository
+variable `TACTIQ_PORT` to publish on another port.
 
 ## Hosting: API on Render's free plan, website on Vercel
 

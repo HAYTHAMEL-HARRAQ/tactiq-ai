@@ -1,4 +1,4 @@
-# docker compose up --build   ->  http://localhost:8000
+# docker compose up --build   ->  http://localhost:8100
 #
 # api:    the dashboard and the REST API
 # worker: takes queued matches from PostgreSQL and runs tracking + analysis
@@ -22,7 +22,7 @@ services:
 
   api:
     build: .
-    ports: ["${TACTIQ_PORT:-8000}:8000"]
+    ports: ["${TACTIQ_PORT:-8100}:8000"]
     environment: &env
       DATABASE_URL: postgresql+psycopg://tactiq:tactiq@db:5432/tactiq
       TACTIQ_WORKER: external

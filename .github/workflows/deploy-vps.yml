@@ -1,6 +1,6 @@
 # Deploys TACTIQ AI to the Contabo VPS with Docker Compose (docker-compose.yml: API, worker, PostgreSQL).
 # Needs one repository secret: VPS_PASSWORD (the server's root password).
-# Optional repository variable: TACTIQ_PORT, if port 8000 is taken on the server.
+# Optional repository variable: TACTIQ_PORT, to use a port other than 8100.
 # Runs on every push to main, or by hand from the Actions tab.
 name: Deploy to VPS
 
@@ -16,7 +16,7 @@ concurrency:
 env:
   VPS_HOST: 144.91.92.37
   APP_DIR: /opt/tactiq-ai
-  PORT: ${{ vars.TACTIQ_PORT || '8000' }}
+  PORT: ${{ vars.TACTIQ_PORT || '8100' }}
 
 jobs:
   deploy:
@@ -57,7 +57,7 @@ jobs:
           if ss -ltn "sport = :$PORT" | grep -q LISTEN && [ -z "\$(docker compose ps -q api 2>/dev/null)" ]; then
             echo "Port $PORT is already used by another program on the server:"
             ss -ltnp "sport = :$PORT"
-            echo "Set the repository variable TACTIQ_PORT to a free port (for example 8100) and run again."
+            echo "Set the repository variable TACTIQ_PORT to a free port (for example 8200) and run again."
             exit 1
           fi
           TACTIQ_PORT=$PORT docker compose up -d --build
