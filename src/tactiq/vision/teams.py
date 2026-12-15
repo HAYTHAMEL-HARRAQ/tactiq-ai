@@ -1,0 +1,155 @@
+"""Team identification from jersey colours, with no labels.
+
+Each player's shirt colour is read from the torso band of their box (pitch-green pixels
+masked out) in the Lab colour space, where distances match how different colours look.
+k-means then finds the two kits:
+
+* three clusters when there are enough samples, so referees (and anyone else in a third
+  colour) fall into their own small cluster; the two biggest clusters are the teams;
+* team 0 is always the lighter kit, so the split is stable from run to run;
+* each track gets the team it was given most often over all its frames (a vote), so one bad
+  crop does not flip a player.
+
+Goalkeepers wear their own colours. When the detector labels them (the football models do),
+they stay out of the colour split, and `assign_goalkeepers` puts each one in the team whose
+own half they stand in, once positions on the pitch are known.
+
+This builds on BALDCRO's `vision.TeamClassifier`; the kit colours (`kit_hex`) and the
+goalkeeper step are new.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def _grass_mask(bgr: np.ndarray) -> np.ndarray:
+    import cv2
+
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).reshape(-1, 3)
+    return (hsv[:, 0] >= 35) & (hsv[:, 0] <= 85) & (hsv[:, 1] > 60)
+
+
+def on_pitch(frame: np.ndarray, xyxy: np.ndarray, min_grass: float = 0.3) -> np.ndarray:
+    """True for boxes standing on grass.
+
+    Looks at a strip just under each box's bottom edge. Players stand on the pitch;
+    stewards, photographers and fans behind the advertising boards do not, so their
+    strip is boards, track or stand. Boxes touching the bottom of the frame are kept.
+    """
+    keep = np.ones(len(xyxy), dtype=bool)
+    if min_grass <= 0:
+        return keep
+    height, width = frame.shape[:2]
+    for i, (x1, y1, x2, y2) in enumerate(xyxy.astype(int)):
+        h, w = y2 - y1, x2 - x1
+        top, bottom = max(y2 - int(0.05 * h), 0), min(y2 + max(int(0.12 * h), 3), height)
+        left, right = max(x1 + w // 10, 0), min(x2 - w // 10, width)
+        if bottom - top < 2 or right <= left or y2 >= height - 2:
+            continue
+        keep[i] = _grass_mask(frame[top:bottom, left:right]).mean() >= min_grass
+    return keep
+
+
+def torso_colour(frame: np.ndarray, xyxy: np.ndarray) -> np.ndarray | None:
+    """Mean Lab colour of a player's shirt, ignoring pitch-green pixels.
+
+    Takes the band from 15% to 50% of the box height and the middle half of its width,
+    where the shirt is in a broadcast shot; returns None when too little is left.
+    """
+    import cv2
+
+    x1, y1, x2, y2 = xyxy.astype(int)
+    h, w = y2 - y1, x2 - x1
+    if h < 12 or w < 5:
+        return None
+    crop = frame[
+        max(y1 + int(0.15 * h), 0) : max(y1 + int(0.5 * h), 0), max(x1 + w // 4, 0) : max(x2 - w // 4, 0)
+    ]
+    if crop.size == 0:
+        return None
+    grass = _grass_mask(crop)
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
+    keep = lab[~grass]
+    if len(keep) < 8:
+        return None
+    return keep.mean(axis=0)
+
+
+class TeamClassifier:
+    """Two-team split from shirt colours, no labels needed.
+
+    k-means with three clusters, so referees and goalkeepers can fall into their own
+    cluster; the two biggest clusters are the teams and the rest is "unassigned" (2).
+    """
+
+    def __init__(self, seed: int = 0):
+        self.seed = seed
+        self.model = None
+        self.team_of_cluster: dict[int, int] = {}
+
+    def fit(self, colours: np.ndarray) -> TeamClassifier:
+        from sklearn.cluster import KMeans
+
+        colours = np.asarray(colours, float)
+        k = 3 if len(colours) >= 30 else 2
+        self.model = KMeans(n_clusters=k, n_init=10, random_state=self.seed).fit(colours)
+        sizes = np.bincount(self.model.labels_, minlength=k)
+        order = np.argsort(-sizes)
+        # team 0 is the lighter shirt, so the colours are stable from run to run
+        teams = sorted(order[:2], key=lambda c: -self.model.cluster_centers_[c][0])
+        self.team_of_cluster = {int(c): i for i, c in enumerate(teams)}
+        return self
+
+    def predict(self, colours: np.ndarray) -> np.ndarray:
+        if self.model is None:
+            raise RuntimeError("fit the classifier first")
+        clusters = self.model.predict(np.asarray(colours, float))
+        return np.array([self.team_of_cluster.get(int(c), 2) for c in clusters])
+
+
+
+    def kit_hex(self) -> dict[int, str]:
+        """The mean shirt colour of each team, as #rrggbb, for the dashboard and the report."""
+        if self.model is None:
+            return {}
+        out = {}
+        for cluster, team in self.team_of_cluster.items():
+            out[team] = lab_to_hex(self.model.cluster_centers_[cluster])
+        return out
+
+
+def lab_to_hex(lab) -> str:
+    """OpenCV 8-bit Lab (L, a, b in 0..255) to #rrggbb."""
+    import cv2
+
+    px = np.clip(np.asarray(lab, float), 0, 255).astype(np.uint8).reshape(1, 1, 3)
+    b, g, r = cv2.cvtColor(px, cv2.COLOR_LAB2BGR)[0, 0]
+    return f"#{int(r):02x}{int(g):02x}{int(b):02x}"
+
+
+def assign_goalkeepers(positions, keeper_ids, length: float = 105.0) -> dict[int, int]:
+    """Team of each goalkeeper track: the team whose players stand, on average, nearer to the
+    keeper's end of the pitch.
+
+    `positions` has columns track_id, team, x (metres). Keeper tracks have team -1 or 2.
+    """
+    import pandas as pd
+
+    pos = pd.DataFrame(positions)
+    field = pos[pos["team"].isin([0, 1])]
+    if field.empty:
+        return {}
+    centre = field.groupby("team")["x"].mean()
+    if len(centre) < 2:
+        return {}
+    out = {}
+    for tid in keeper_ids:
+        k = pos.loc[pos["track_id"] == tid, "x"]
+        if k.empty:
+            continue
+        kx = float(k.mean())
+        # a keeper defends the end nearest to them; their own team is the one deeper on that side
+        own = int((centre - kx).abs().idxmin())
+        out[int(tid)] = own
+    return out

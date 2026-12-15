@@ -1,0 +1,310 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import { AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
+import type { Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
+
+const TABS = ["Overview", "Positions", "Passing", "Halves", "Key events", "Replay", "Video", "Report"] as const;
+type Tab = (typeof TABS)[number];
+const KEYS: TeamKey[] = ["0", "1"];
+
+const fmt = (v: number | string | null | undefined, unit = "", digits = 0) => {
+  if (v == null || (typeof v === "number" && !Number.isFinite(v))) return "–";
+  return typeof v === "number" ? `${v.toFixed(digits)}${unit}` : `${v}${unit}`;
+};
+
+export const MatchView = ({ id }: { id: number }) => {
+  const [row, setRow] = useState<MatchRow | null>(null);
+  const [data, setData] = useState<Analysis | null>(null);
+  const [tab, setTab] = useState<Tab>("Overview");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    let timer = 0;
+    const poll = async () => {
+      try {
+        const r = await api.get(id);
+        if (!alive) return;
+        setRow(r);
+        if (r.status === "done") setData(await api.analysis(id));
+        else if (r.status === "queued" || r.status === "processing") timer = window.setTimeout(poll, 1500);
+      } catch (e) {
+        if (alive) setError((e as Error).message);
+      }
+    };
+    poll();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [id]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!row) return <p className="muted">Loading…</p>;
+  if (row.status !== "done" || !data) return <Waiting row={row} />;
+
+  const names: [string, string] = [data.teams["0"].name, data.teams["1"].name];
+  const tabs = TABS.filter((t) => t !== "Video" || row.kind === "video");
+  return (
+    <div>
+      <p className="muted" style={{ margin: 0 }}>{row.title} · {data.match.minutes.toFixed(1)} minutes analysed</p>
+      <h2 className="headline">{data.report.headline}</h2>
+      <Legend names={names} />
+      <div className="tabs" role="tablist">
+        {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
+      </div>
+      {tab === "Overview" && <Overview d={data} names={names} />}
+      {tab === "Positions" && <Positions d={data} names={names} />}
+      {tab === "Passing" && <Passing d={data} names={names} />}
+      {tab === "Halves" && <Halves d={data} names={names} />}
+      {tab === "Key events" && <Events d={data} names={names} />}
+      {tab === "Replay" && <ReplayTab d={data} />}
+      {tab === "Video" && <div className="card"><video src={api.file(id, "annotated.mp4")} controls /><p className="muted">Boxes coloured by team, with the positions on a small pitch in the corner.</p></div>}
+      {tab === "Report" && <Report d={data} id={id} names={names} />}
+    </div>
+  );
+};
+
+const Waiting = ({ row }: { row: MatchRow }) => (
+  <div className="card stack">
+    <h2>{row.title}</h2>
+    {row.status === "failed" ? (
+      <>
+        <p className="error">The analysis stopped: {row.error}</p>
+        <div className="row">
+          {row.kind === "video" && <a className="btn" href={`#/match/${row.id}/calibrate`}>Check the calibration</a>}
+          <button className="btn" onClick={() => api.process(row.id).then(() => window.location.reload())}>Try again</button>
+        </div>
+      </>
+    ) : row.status === "uploaded" ? (
+      <p>This video is not analysed yet. <a href={`#/match/${row.id}/calibrate`}>Calibrate and start it</a>.</p>
+    ) : (
+      <>
+        <p>{row.status === "queued" ? "Waiting for the worker…" : `${row.stage ?? "Working"}…`}</p>
+        <div className="progress" style={{ width: "100%" }}><div style={{ width: `${row.progress * 100}%` }} /></div>
+        <p className="muted">Tracking runs at a few frames a second on a CPU; a GPU is much faster. You can leave this page.</p>
+      </>
+    )}
+  </div>
+);
+
+type P = { d: Analysis; names: [string, string] };
+
+const KEY_ROWS: [string, (t: TeamStats) => string][] = [
+  ["Possession", (t) => fmt(t.possession_pct, "%")],
+  ["Formation", (t) => t.formation ?? "–"],
+  ["Passes completed", (t) => (t.passing ? `${t.passing.completed} of ${t.passing.attempts}` : "–")],
+  ["Pass completion", (t) => fmt(t.passing?.completion_pct, "%")],
+  ["Progressive passes", (t) => fmt(t.passing?.progressive)],
+  ["Distance a minute (per player)", (t) => fmt(t.m_per_min, " m")],
+  ["High-speed running", (t) => fmt(t.hsr_m, " m")],
+  ["Sprints", (t) => fmt(t.sprints)],
+  ["Defensive line height, out of possession", (t) => fmt(t.shape?.out_of_possession?.line_height_m, " m", 1)],
+  ["Gap defence to midfield, out of possession", (t) => fmt(t.shape?.out_of_possession?.gap_def_mid_m, " m", 1)],
+  ["Team width, in possession", (t) => fmt(t.shape?.in_possession?.width_m, " m", 1)],
+  ["Pitch controlled", (t) => fmt(t.pitch_control_pct, "%")],
+];
+
+const TeamTable = ({ d, names, rows }: P & { rows: typeof KEY_ROWS }) => (
+  <table>
+    <thead><tr><th /><th className="num">{names[0]}</th><th className="num">{names[1]}</th></tr></thead>
+    <tbody>
+      {rows.map(([label, f]) => (
+        <tr key={label}><td>{label}</td>{KEYS.map((k) => <td key={k} className="num">{f(d.match.teams[k])}</td>)}</tr>
+      ))}
+    </tbody>
+  </table>
+);
+
+const KIND_LABEL: Record<Insight["kind"], string> = { weakness: "Weakness", strength: "Strength", change: "Change after the break" };
+
+const InsightCard = ({ i, names }: { i: Insight; names: [string, string] }) => (
+  <div className="insight" style={{ borderLeftColor: `var(--team-${i.team})` }}>
+    <div className="tag">{names[i.team]} · {KIND_LABEL[i.kind]}</div>
+    <div style={{ fontWeight: 600 }}>{i.title}</div>
+    <div>{i.detail}</div>
+    {i.evidence.map((e) => (
+      <div key={e.measure} className="ev">Evidence: {e.measure} = {e.value}{e.unit && e.unit !== "%" ? ` ${e.unit}` : e.unit} ({e.context})</div>
+    ))}
+  </div>
+);
+
+export const Overview = ({ d, names }: P) => {
+  const pa = d.match.teams["0"].possession_pct;
+  const pb = d.match.teams["1"].possession_pct;
+  return (
+    <div className="stack">
+      <div className="card stack">
+        <p style={{ margin: 0 }}>{d.report.summary}</p>
+        {pa != null && pb != null && <PossessionBar a={pa} b={pb} names={names} />}
+      </div>
+      <div className="grid2">
+        <div className="card"><h3>Key numbers</h3><TeamTable d={d} names={names} rows={KEY_ROWS} /></div>
+        <div className="card stack">
+          <h3>What the numbers say</h3>
+          {d.insights.length === 0 ? <p className="muted">Nothing stood out past the thresholds.</p> : d.insights.map((i, n) => <InsightCard key={n} i={i} names={names} />)}
+        </div>
+      </div>
+      <Source d={d} />
+    </div>
+  );
+};
+
+const Source = ({ d }: { d: Analysis }) => (
+  <p className="muted">
+    Source: {d.source.note ?? `${d.source.detector} detector`}; {d.source.frames} frames at {d.source.fps} fps
+    {d.source.ball_seen_pct != null && `, ball seen in ${d.source.ball_seen_pct}% of frames`}
+    {d.source.calibration?.mean_reprojection_error_m != null && `, calibration error ${d.source.calibration.mean_reprojection_error_m} m`}.
+    Each half is mirrored so {d.teams["0"].name} always attack left to right. Report written by {d.report.writer === "llm" ? "an LLM from the measured numbers" : "the rule-based writer"}.
+  </p>
+);
+
+export const Positions = ({ d, names }: P) => (
+  <div className="stack">
+    <div className="grid2">
+      {KEYS.map((k) => (
+        <div className="card" key={k}><h3>{names[Number(k) as 0 | 1]}: where they spent their time</h3><Heatmap grid={d.heatmaps[k]} name={names[Number(k) as 0 | 1]} /></div>
+      ))}
+    </div>
+    <div className="card"><h3>Average positions</h3><AveragePositions pos={d.average_positions} names={names} /></div>
+    <div className="card">
+      <h3>Shape (median over the match)</h3>
+      <TeamTable d={d} names={names} rows={(["in_possession", "out_of_possession"] as const).flatMap((ph) => {
+        const lab = ph === "in_possession" ? "with the ball" : "without the ball";
+        return [
+          [`Length, ${lab}`, (t: TeamStats) => fmt(t.shape?.[ph]?.length_m, " m", 1)],
+          [`Width, ${lab}`, (t: TeamStats) => fmt(t.shape?.[ph]?.width_m, " m", 1)],
+          [`Back line from own goal, ${lab}`, (t: TeamStats) => fmt(t.shape?.[ph]?.line_height_m, " m", 1)],
+          [`Defence to midfield, ${lab}`, (t: TeamStats) => fmt(t.shape?.[ph]?.gap_def_mid_m, " m", 1)],
+          [`Midfield to attack, ${lab}`, (t: TeamStats) => fmt(t.shape?.[ph]?.gap_mid_att_m, " m", 1)],
+        ] as [string, (t: TeamStats) => string][];
+      })} />
+    </div>
+  </div>
+);
+
+export const Passing = ({ d, names }: P) => {
+  const nets = d.match.networks;
+  return (
+    <div className="stack">
+      <div className="grid2">
+        {KEYS.map((k) => (
+          <div className="card" key={k}>
+            <h3>{names[Number(k) as 0 | 1]}</h3>
+            {nets?.[k] && nets[k].nodes.length > 0 ? <PassNetwork net={nets[k]} team={k} name={names[Number(k) as 0 | 1]} /> : <p className="muted">No passes found (the ball may not have been tracked).</p>}
+          </div>
+        ))}
+      </div>
+      <div className="card">
+        <h3>Passing</h3>
+        <TeamTable d={d} names={names} rows={[
+          ["Attempted", (t) => fmt(t.passing?.attempts)],
+          ["Completed", (t) => fmt(t.passing?.completed)],
+          ["Completion", (t) => fmt(t.passing?.completion_pct, "%")],
+          ["Progressive (10 m or more toward goal)", (t) => fmt(t.passing?.progressive)],
+          ["Average length", (t) => fmt(t.passing?.avg_length_m, " m", 1)],
+          ["Intercepted", (t) => fmt(t.passing?.intercepted)],
+          ["Lost in a duel", (t) => fmt(t.passing?.duels_lost)],
+        ]} />
+        <p className="muted">Passes are read from who is nearest the ball: a spell of control by one player followed by a spell by a teammate. A failed pass is one the other team picks up.</p>
+      </div>
+    </div>
+  );
+};
+
+export const Halves = ({ d, names }: P) => {
+  if (d.halves.length < 2) return <div className="card"><p className="muted">The clip is too short to split into halves (each needs at least 30 seconds).</p></div>;
+  const measures = [...new Set(d.comparison.map((c) => c.measure))];
+  return (
+    <div className="stack">
+      {d.report.halves && <div className="card"><p style={{ margin: 0 }}>{d.report.halves}</p></div>}
+      <div className="card">
+        <p className="muted">Second half starts {d.half_time.split_s} s into the clip.</p>
+        <table>
+          <thead><tr><th /><th>Team</th><th className="num">First half</th><th className="num">Second half</th><th className="num">Change</th></tr></thead>
+          <tbody>
+            {measures.flatMap((m) => d.comparison.filter((c) => c.measure === m).map((c, i) => (
+              <tr key={m + c.team}>
+                <td>{i === 0 ? m : ""}</td>
+                <td><span className="swatch" style={{ background: `var(--team-${c.team})` }} />{names[c.team]}</td>
+                <td className="num">{fmt(c.first, "", 1)}</td>
+                <td className="num">{fmt(c.second, "", 1)}</td>
+                <td className="num">{c.change == null ? "–" : `${c.change > 0 ? "+" : ""}${c.change.toFixed(1)}`}</td>
+              </tr>
+            )))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+const TYPE_LABEL: Record<string, string> = {
+  regain: "Ball won", high_regain: "Ball won high", counter: "Counter-attack", interception: "Interception",
+  long_pass: "Long pass", progressive_pass: "Progressive pass", long_possession: "Long spell on the ball", box_entry: "Into the box",
+};
+
+export const Events = ({ d, names }: P) => {
+  const [team, setTeam] = useState<"all" | "0" | "1">("all");
+  const [type, setType] = useState("all");
+  const [onlyKey, setOnlyKey] = useState(true);
+  const [active, setActive] = useState<MatchEvent | null>(null);
+  const types = useMemo(() => [...new Set(d.events.map((e) => e.type))], [d]);
+  const list = d.events.filter((e) => (team === "all" || String(e.team) === team) && (type === "all" || e.type === type) && (!onlyKey || e.importance >= 2));
+  return (
+    <div className="grid2">
+      <div className="card">
+        <div className="row" style={{ marginBottom: 8 }}>
+          <select value={team} onChange={(e) => setTeam(e.target.value as typeof team)} aria-label="Team">
+            <option value="all">Both teams</option>{KEYS.map((k) => <option key={k} value={k}>{names[Number(k) as 0 | 1]}</option>)}
+          </select>
+          <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Event type">
+            <option value="all">All events</option>{types.map((t) => <option key={t} value={t}>{TYPE_LABEL[t] ?? t}</option>)}
+          </select>
+          <label className="muted"><input type="checkbox" checked={onlyKey} onChange={(e) => setOnlyKey(e.target.checked)} /> key moments only</label>
+        </div>
+        <div style={{ maxHeight: 520, overflowY: "auto" }}>
+          {list.length === 0 && <p className="muted">No events match.</p>}
+          {list.map((e, i) => (
+            <div key={i} className={`event ${active === e ? "active" : ""}`} onMouseEnter={() => setActive(e)}>
+              <span className="muted" style={{ fontVariantNumeric: "tabular-nums" }}>{e.clock}</span>
+              <span><span className="swatch" style={{ background: `var(--team-${e.team})` }} />{e.text}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="card" style={{ alignSelf: "start", position: "sticky", top: 12 }}>
+        <h3>Where it happened</h3>
+        <EventPitch ev={active} names={names} />
+        <p className="muted">{active ? `${TYPE_LABEL[active.type] ?? active.type}, ${active.where}` : "Hover an event in the list."}</p>
+      </div>
+    </div>
+  );
+};
+
+export const ReplayTab = ({ d }: { d: Analysis }) => (
+  <div className="card">
+    <Replay frames={d.replay.frames} fps={d.replay.fps} nHome={d.replay.teams.home.players.length} />
+    <p className="muted">Tracked positions on the pitch, five times a second (the black dot is the ball). Each half is mirrored so the first team always attacks left to right.</p>
+  </div>
+);
+
+export const Report = ({ d, id, names }: P & { id: number }) => (
+  <div className="stack">
+    <div className="card stack">
+      <div className="row">
+        <a className="btn primary" href={api.file(id, "report.pdf")}>Download the PDF report</a>
+        <a className="btn" href={api.file(id, "match.json")}>Download the analysis (JSON)</a>
+      </div>
+      <p className="muted">Written by {d.report.writer === "llm" ? "an LLM, given only the measured numbers" : "the rule-based writer (set ANTHROPIC_API_KEY for an LLM-written report)"}.{d.report.llm_error ? ` The LLM writer failed (${d.report.llm_error}), so the rules wrote it.` : ""}</p>
+    </div>
+    <div className="grid2">
+      {d.report.teams.map((t) => (
+        <div className="card" key={t.team}>
+          <h3><span className="swatch" style={{ background: `var(--team-${t.team})` }} />{names[t.team]}</h3>
+          {(["strengths", "weaknesses", "advice"] as const).map((k) => t[k].length > 0 && (
+            <div key={k}><b>{k[0]!.toUpperCase() + k.slice(1)}</b><ul>{t[k].map((s) => <li key={s}>{s}</li>)}</ul></div>
+          ))}
+        </div>
+      ))}
+    </div>
+    <div className="card"><h3>Key moments</h3><ul>{d.report.key_moments.map((k) => <li key={k}>{k}</li>)}</ul></div>
+  </div>
+);

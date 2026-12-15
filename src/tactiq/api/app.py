@@ -1,0 +1,301 @@
+"""The TACTIQ AI web API.
+
+    uvicorn tactiq.api.app:app        # or: tactiq serve
+
+Upload a video, click pitch landmarks on its first frame, start processing, then read the
+analysis as JSON, download the PDF or watch the annotated video. The React dashboard in web/
+is served from the same address when it has been built.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from ..vision.calibration import LANDMARKS, fit_homography, reprojection_error
+from . import db, worker
+
+VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
+FILES = {
+    "annotated.mp4": "video/mp4",
+    "report.pdf": "application/pdf",
+    "match.json": "application/json",
+    "pitch.csv": "text/csv",
+    "teams.csv": "text/csv",
+    "ball.csv": "text/csv",
+    "summary.json": "application/json",
+}
+MAX_UPLOAD_MB = int(os.environ.get("TACTIQ_MAX_UPLOAD_MB", "2048"))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.engine()
+    stop = None
+    if os.environ.get("TACTIQ_WORKER", "inline") == "inline":
+        _, stop = worker.start_thread()
+    yield
+    if stop is not None:
+        stop.set()
+
+
+app = FastAPI(title="TACTIQ AI", version="0.1.0", lifespan=lifespan)
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _get(match_id: int) -> db.Match:
+    with db.session() as s:
+        m = s.get(db.Match, match_id)
+        if m is None:
+            raise HTTPException(404, "no such match")
+        return m
+
+
+def _safe_name(name: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).name)[:120]
+    return stem or "video.mp4"
+
+
+def _run_folder(m: db.Match) -> Path:
+    return m.folder() / "run"
+
+
+# --------------------------------------------------------------------------- matches
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "database": db.engine().dialect.name}
+
+
+@app.get("/api/matches")
+def list_matches():
+    with db.session() as s:
+        rows = s.scalars(select(db.Match).order_by(db.Match.id.desc())).all()
+        return [m.public() for m in rows]
+
+
+@app.post("/api/matches", status_code=201)
+async def upload(
+    video: UploadFile = File(...),
+    title: str = Form(""),
+    team0: str = Form("Light shirts"),
+    team1: str = Form("Dark shirts"),
+    half_time_s: float | None = Form(None),
+    max_frames: int | None = Form(None),
+):
+    name = _safe_name(video.filename or "video.mp4")
+    if Path(name).suffix.lower() not in VIDEO_TYPES:
+        raise HTTPException(400, f"expected a video file ({', '.join(sorted(VIDEO_TYPES))})")
+    with db.session() as s, s.begin():
+        m = db.Match(
+            title=(title or Path(name).stem)[:200],
+            team0=team0[:80] or "Light shirts",
+            team1=team1[:80] or "Dark shirts",
+            half_time_s=half_time_s,
+            max_frames=max_frames,
+            video=name,
+            kind="video",
+        )
+        s.add(m)
+        s.flush()
+        match_id = m.id
+    dest = _get(match_id).folder() / name
+    size, limit = 0, MAX_UPLOAD_MB * 1024 * 1024
+    with dest.open("wb") as f:
+        while chunk := await video.read(1 << 20):
+            size += len(chunk)
+            if size > limit:
+                f.close()
+                _delete(match_id)
+                raise HTTPException(413, f"video is larger than {MAX_UPLOAD_MB} MB")
+            f.write(chunk)
+    return _get(match_id).public()
+
+
+@app.post("/api/demo", status_code=201)
+def demo():
+    """A simulated 3-minute match, analysed without any video: shows the dashboard in seconds."""
+    with db.session() as s, s.begin():
+        m = db.Match(title="Demo match (simulated)", kind="demo", status="queued", stage="queued")
+        s.add(m)
+        s.flush()
+        match_id = m.id
+    return _get(match_id).public()
+
+
+@app.get("/api/matches/{match_id}")
+def get_match(match_id: int):
+    return _get(match_id).public()
+
+
+class MatchEdit(BaseModel):
+    title: str | None = None
+    team0: str | None = None
+    team1: str | None = None
+    half_time_s: float | None = None
+    max_frames: int | None = None
+
+
+@app.patch("/api/matches/{match_id}")
+def edit_match(match_id: int, body: MatchEdit):
+    fields = {k: v for k, v in body.model_dump(exclude_unset=True).items()}
+    for k in ("title", "team0", "team1"):
+        if k in fields and fields[k] is not None:
+            fields[k] = fields[k][:200 if k == "title" else 80]
+    db.update(match_id, **fields)
+    return _get(match_id).public()
+
+
+def _delete(match_id: int) -> None:
+    with db.session() as s, s.begin():
+        m = s.get(db.Match, match_id)
+        if m is not None:
+            s.delete(m)
+    shutil.rmtree(db.data_dir() / "matches" / str(match_id), ignore_errors=True)
+
+
+@app.delete("/api/matches/{match_id}", status_code=204)
+def delete_match(match_id: int):
+    m = _get(match_id)
+    if m.status == "processing":
+        raise HTTPException(409, "the match is being processed")
+    _delete(match_id)
+    return Response(status_code=204)
+
+
+# --------------------------------------------------------------------------- calibration
+
+
+@app.get("/api/landmarks")
+def landmarks():
+    """Named pitch points (metres, 105 x 68, origin at the far-left corner) that can be clicked."""
+    return {"pitch_m": [105.0, 68.0], "landmarks": {k: list(v) for k, v in LANDMARKS.items()}}
+
+
+@app.get("/api/matches/{match_id}/frame.jpg")
+def first_frame(match_id: int, t: float = 0.0):
+    """A frame of the uploaded video (at `t` seconds) to click landmarks on."""
+    import cv2
+
+    m = _get(match_id)
+    if not m.video:
+        raise HTTPException(404, "this match has no video")
+    cap = cv2.VideoCapture(str(m.folder() / m.video))
+    if t > 0:
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+    ok, img = cap.read()
+    cap.release()
+    if not ok:
+        raise HTTPException(422, "could not read a frame from the video")
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return Response(buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+class Calibration(BaseModel):
+    image_size: tuple[int, int]
+    points: dict[str, tuple[float, float]] = Field(description="landmark name -> [x, y] in image pixels")
+    frame: int = 1
+
+
+@app.put("/api/matches/{match_id}/calibration")
+def calibrate(match_id: int, body: Calibration):
+    unknown = sorted(set(body.points) - set(LANDMARKS))
+    if unknown:
+        raise HTTPException(400, f"unknown landmarks: {unknown}")
+    if len(body.points) < 4:
+        raise HTTPException(400, "click at least 4 landmarks (6 or more is better)")
+    names = list(body.points)
+    img = [body.points[n] for n in names]
+    pitch = [LANDMARKS[n] for n in names]
+    try:
+        h, inliers = fit_homography(img, pitch)
+    except Exception as e:
+        raise HTTPException(400, f"those points do not give a usable camera: {e}") from e
+    err = reprojection_error(h, img, pitch)
+    _get(match_id)
+    cal = {"image_size": list(body.image_size), "keyframes": [{"frame": body.frame, "points": body.points}]}
+    db.update(match_id, calibration=cal)
+    return {
+        "ok": True,
+        "points": len(names),
+        "inliers": int(inliers.sum()),
+        "mean_error_m": round(err, 2),
+        "outliers": [n for n, ok in zip(names, inliers, strict=True) if not ok],
+        "hint": "good" if err < 1.0 else "check the points: an error over 1 m usually means a wrong label",
+    }
+
+
+# --------------------------------------------------------------------------- processing
+
+
+@app.post("/api/matches/{match_id}/process", status_code=202)
+def process(match_id: int):
+    m = _get(match_id)
+    if m.status in ("queued", "processing"):
+        raise HTTPException(409, f"already {m.status}")
+    if m.kind == "video" and not m.calibration:
+        raise HTTPException(400, "calibrate the camera first")
+    db.update(match_id, status="queued", stage="queued", progress=0.0, error=None)
+    return _get(match_id).public()
+
+
+@app.get("/api/matches/{match_id}/analysis")
+def analysis(match_id: int):
+    path = _run_folder(_get(match_id)) / "match.json"
+    if not path.exists():
+        raise HTTPException(404, "not analysed yet")
+    return JSONResponse(json.loads(path.read_text()))
+
+
+@app.get("/api/matches/{match_id}/files/{name}")
+def file(match_id: int, name: str):
+    if name not in FILES:
+        raise HTTPException(404, "unknown file")
+    m = _get(match_id)
+    path = _run_folder(m) / name
+    if not path.exists():
+        raise HTTPException(404, f"{name} is not there yet")
+    filename = f"tactiq-{m.id}-{name}" if name == "report.pdf" else None
+    return FileResponse(path, media_type=FILES[name], filename=filename)
+
+
+# --------------------------------------------------------------------------- dashboard
+
+
+def _web_dist() -> Path | None:
+    for p in (os.environ.get("TACTIQ_WEB"), Path(__file__).resolve().parents[3] / "web" / "dist", Path("web/dist")):
+        if p and (Path(p) / "index.html").exists():
+            return Path(p)
+    return None
+
+
+_dist = _web_dist()
+if _dist is not None:
+    app.mount("/assets", StaticFiles(directory=_dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(404, "no such endpoint")
+        target = (_dist / path).resolve()
+        if path and target.is_file() and _dist in target.parents:
+            return FileResponse(target)
+        return FileResponse(_dist / "index.html")
+else:
+
+    @app.get("/", include_in_schema=False)
+    def root():
+        return {"tactiq": "API is running; build the dashboard with `make web`, or open /docs"}

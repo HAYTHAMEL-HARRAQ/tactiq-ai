@@ -1,0 +1,69 @@
+import io
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tactiq import synthetic
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("TACTIQ_DATA", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("TACTIQ_WORKER", "inline")
+    from tactiq.api import app as app_mod
+    from tactiq.api import db
+
+    db.reset()
+    with TestClient(app_mod.app) as c:
+        yield c
+    db.reset()
+
+
+def wait(c, mid, timeout=120):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        m = c.get(f"/api/matches/{mid}").json()
+        if m["status"] in ("done", "failed"):
+            return m
+        time.sleep(0.3)
+    raise TimeoutError
+
+
+def test_demo_end_to_end(client):
+    mid = client.post("/api/demo").json()["id"]
+    m = wait(client, mid)
+    assert m["status"] == "done", m["error"]
+    assert m["summary"]["headline"]
+    a = client.get(f"/api/matches/{mid}/analysis").json()
+    assert a["insights"] and a["match"]["networks"]
+    pdf = client.get(f"/api/matches/{mid}/files/report.pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    assert client.get(f"/api/matches/{mid}/files/summary.txt").status_code == 404
+    assert b"root:" not in client.get(f"/api/matches/{mid}/files/../../etc/passwd").content
+    assert client.delete(f"/api/matches/{mid}").status_code == 204
+    assert client.get(f"/api/matches/{mid}").status_code == 404
+
+
+def test_upload_needs_calibration(client, tmp_path):
+    sim = synthetic.simulate(seconds=2, seed=1)
+    video = synthetic.render(sim, tmp_path / "clip.mp4")
+    r = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}, data={"team0": "Reds"})
+    assert r.status_code == 201
+    mid = r.json()["id"]
+    assert r.json()["teams"][0] == "Reds"
+    assert client.get(f"/api/matches/{mid}/frame.jpg").headers["content-type"] == "image/jpeg"
+    assert client.post(f"/api/matches/{mid}/process").status_code == 400
+
+    cal = synthetic.calibration_json(tmp_path / "cal.json")["keyframes"][0]["points"]
+    assert client.put(f"/api/matches/{mid}/calibration", json={"image_size": [1280, 720], "points": dict(list(cal.items())[:3])}).status_code == 400
+    bad = client.put(f"/api/matches/{mid}/calibration", json={"image_size": [1280, 720], "points": {"nowhere": [1, 2], **dict(list(cal.items())[:4])}})
+    assert bad.status_code == 400
+    ok = client.put(f"/api/matches/{mid}/calibration", json={"image_size": [1280, 720], "points": dict(list(cal.items())[:8])}).json()
+    assert ok["mean_error_m"] < 0.1
+
+
+def test_rejects_non_video(client):
+    r = client.post("/api/matches", files={"video": ("notes.txt", io.BytesIO(b"hi"), "text/plain")})
+    assert r.status_code == 400

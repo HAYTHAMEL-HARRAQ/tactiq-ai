@@ -1,0 +1,47 @@
+# docker compose up --build   ->  http://localhost:8000
+#
+# api:    the dashboard and the REST API
+# worker: takes queued matches from PostgreSQL and runs tracking + analysis
+# db:     PostgreSQL (the match table is also the job queue)
+#
+# Put your YOLO weights at models/best.pt before building. Optional: ANTHROPIC_API_KEY in a
+# .env file next to this one for LLM-written reports (never commit that file).
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tactiq
+      POSTGRES_PASSWORD: tactiq
+      POSTGRES_DB: tactiq
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tactiq"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment: &env
+      DATABASE_URL: postgresql+psycopg://tactiq:tactiq@db:5432/tactiq
+      TACTIQ_WORKER: external
+      TACTIQ_DATA: /data
+      TACTIQ_DETECTOR: ${TACTIQ_DETECTOR:-yolo}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ROBOFLOW_API_KEY: ${ROBOFLOW_API_KEY:-}
+    volumes: [media:/data]
+    depends_on:
+      db: { condition: service_healthy }
+
+  worker:
+    build: .
+    command: ["tactiq", "worker"]
+    environment: *env
+    volumes: [media:/data]
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  media:
