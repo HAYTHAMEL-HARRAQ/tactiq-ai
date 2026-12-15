@@ -7,3 +7,7 @@ web/dist
 .env
 .env.*
 *.mp4
+.venv
+venv
+space
+tests

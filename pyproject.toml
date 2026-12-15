@@ -14,7 +14,6 @@ dependencies = [
     "numpy>=1.26",
     "pandas>=2.0",
     "scipy>=1.11",
-    "scikit-learn>=1.3",
     "opencv-python-headless>=4.9",
     "matplotlib>=3.8",
     "reportlab>=4.0",
@@ -27,6 +26,9 @@ dependencies = [
 [project.optional-dependencies]
 # the video engine: YOLO detection and ByteTrack tracking (pulls in PyTorch)
 vision = ["ultralytics>=8.3", "supervision>=0.25", "trackers>=2.0"]
+# the same engine without PyTorch: your model exported to ONNX (scripts/export_onnx.py), for
+# small servers such as Render's free plan
+onnx = ["onnxruntime>=1.18", "supervision>=0.25", "trackers>=2.0"]
 # a hosted Roboflow model instead of local weights (needs ROBOFLOW_API_KEY)
 roboflow = ["inference>=0.29"]
 # the LLM report writer (needs ANTHROPIC_API_KEY); without it the rule-based writer is used

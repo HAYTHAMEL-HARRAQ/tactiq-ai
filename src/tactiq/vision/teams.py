@@ -76,6 +76,51 @@ def torso_colour(frame: np.ndarray, xyxy: np.ndarray) -> np.ndarray | None:
     return keep.mean(axis=0)
 
 
+class KMeans:
+    """Plain k-means (k-means++ starts, best of `n_init` runs), enough for a few hundred shirt colours.
+
+    It stands in for scikit-learn's KMeans, which costs about 90 MB of memory to import, too much for a
+    512 MB free server. Same fields: `labels_`, `cluster_centers_`, `predict`.
+    """
+
+    def __init__(self, n_clusters: int, n_init: int = 10, random_state: int = 0, max_iter: int = 300):
+        self.n_clusters, self.n_init, self.max_iter = n_clusters, n_init, max_iter
+        self.rng = np.random.default_rng(random_state)
+
+    def _start(self, x: np.ndarray) -> np.ndarray:
+        centres = [x[self.rng.integers(len(x))]]
+        for _ in range(1, self.n_clusters):
+            d = np.min(((x[:, None, :] - np.array(centres)[None]) ** 2).sum(-1), axis=1)
+            p = d / d.sum() if d.sum() > 0 else None
+            centres.append(x[self.rng.choice(len(x), p=p)])
+        return np.array(centres, float)
+
+    def _assign(self, x: np.ndarray, centres: np.ndarray) -> np.ndarray:
+        return ((x[:, None, :] - centres[None]) ** 2).sum(-1).argmin(1)
+
+    def fit(self, x) -> "KMeans":
+        x = np.asarray(x, float)
+        best = None
+        for _ in range(self.n_init):
+            centres = self._start(x)
+            for _ in range(self.max_iter):
+                labels = self._assign(x, centres)
+                moved = np.array([x[labels == c].mean(0) if np.any(labels == c) else centres[c] for c in range(len(centres))])
+                done = np.allclose(moved, centres, atol=1e-4)
+                centres = moved
+                if done:
+                    break
+            labels = self._assign(x, centres)
+            inertia = float(((x - centres[labels]) ** 2).sum())
+            if best is None or inertia < best[0]:
+                best = (inertia, centres, labels)
+        _, self.cluster_centers_, self.labels_ = best
+        return self
+
+    def predict(self, x) -> np.ndarray:
+        return self._assign(np.asarray(x, float), self.cluster_centers_)
+
+
 class TeamClassifier:
     """Two-team split from shirt colours, no labels needed.
 
@@ -89,8 +134,6 @@ class TeamClassifier:
         self.team_of_cluster: dict[int, int] = {}
 
     def fit(self, colours: np.ndarray) -> TeamClassifier:
-        from sklearn.cluster import KMeans
-
         colours = np.asarray(colours, float)
         k = 3 if len(colours) >= 30 else 2
         self.model = KMeans(n_clusters=k, n_init=10, random_state=self.seed).fit(colours)

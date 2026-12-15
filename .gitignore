@@ -9,6 +9,7 @@ data/
 runs/
 models/*.pt
 models/*.onnx
+!models/bestfootball-960.onnx
 *.mp4
 *.mov
 *.avi
@@ -18,3 +19,4 @@ web/dist/
 .pytest_cache/
 .ruff_cache/
 !.env.example
+build/

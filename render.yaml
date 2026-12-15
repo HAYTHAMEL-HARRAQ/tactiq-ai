@@ -1,0 +1,16 @@
+# Render Blueprint: the TACTIQ AI API on Render's free plan (no card needed).
+# In Render: New > Blueprint, pick this repo. The website itself goes on Vercel (see README).
+services:
+  - type: web
+    name: tactiq-ai
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # optional: an LLM-written report; leave it unset for the rule-based one
+      - key: ANTHROPIC_API_KEY
+        sync: false

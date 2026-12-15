@@ -28,6 +28,7 @@ as an argument, written to a file or put in a summary.
 
 from __future__ import annotations
 
+import functools
 import os
 from collections import Counter
 from dataclasses import dataclass, field
@@ -60,7 +61,12 @@ LABELS = {
     "sports ball": BALL,  # COCO
 }
 DEFAULT_WEIGHTS_ENV = "TACTIQ_WEIGHTS"
-OWN_WEIGHTS = ("models/bestfootball.pt", "models/FOOTBALLai.pt", "models/best.pt")
+OWN_WEIGHTS = (
+    "models/bestfootball.pt",
+    "models/FOOTBALLai.pt",
+    "models/best.pt",
+    "models/bestfootball-960.onnx",
+)
 
 
 def kind_of(label: str) -> int:
@@ -94,8 +100,8 @@ def class_map(names: dict[int, str] | list[str]) -> dict[int, int]:
 
 
 def default_weights() -> str:
-    """$TACTIQ_WEIGHTS, else your own weights in models/ (bestfootball.pt, FOOTBALLai.pt, then best.pt) when they
-    exist, else the stock yolo11n.pt."""
+    """$TACTIQ_WEIGHTS, else your own weights in models/ (bestfootball.pt, FOOTBALLai.pt, best.pt, then the
+    ONNX export bestfootball-960.onnx) when they exist, else the stock yolo11n.pt."""
     from pathlib import Path
 
     env = os.environ.get(DEFAULT_WEIGHTS_ENV, "").strip()
@@ -148,6 +154,85 @@ class UltralyticsDetector:
         return boxes_from_arrays(
             r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(), r.boxes.cls.cpu().numpy(), self
         )
+
+
+@functools.lru_cache(maxsize=2)
+def _onnx_session(weights: str, threads: int):
+    """One ONNX Runtime session per model file, shared by every detector in the process (the
+    API's preview and the runs), since a second copy would not fit a 512 MB server."""
+    import onnxruntime as ort
+
+    so = ort.SessionOptions()
+    so.enable_cpu_mem_arena = False  # smaller peak memory, at a small cost in speed
+    if threads:
+        so.intra_op_num_threads = threads
+    return ort.InferenceSession(weights, so, providers=["CPUExecutionProvider"])
+
+
+class OnnxDetector:
+    """A YOLO model exported to ONNX (`scripts/export_onnx.py`), run with ONNX Runtime.
+
+    No PyTorch or Ultralytics needed, so a server needs about half the memory: this is what
+    the small free hosts run. The class names and input size are read from the export's
+    metadata, so the same label mapping applies as for the .pt weights.
+    """
+
+    name = "onnx"
+
+    def __init__(self, weights: str, conf: float = 0.1, iou: float = 0.7, threads: int | None = None):
+        import ast
+
+        n = threads or int(os.environ.get("TACTIQ_THREADS", "0") or 0)
+        self.session = _onnx_session(str(weights), n)
+        self.weights = str(weights)
+        meta = self.session.get_modelmeta().custom_metadata_map
+        names = ast.literal_eval(meta["names"]) if "names" in meta else {}
+        self.names = {int(k): str(v) for k, v in dict(names).items()}
+        self.kinds = class_map(self.names)
+        if not self.kinds:
+            raise ValueError(f"none of the classes in {weights} is a player, referee or ball: {self.names}")
+        inp = self.session.get_inputs()[0]
+        self.input_name = inp.name
+        self.height, self.width = int(inp.shape[2]), int(inp.shape[3])
+        self.conf, self.iou = conf, iou
+        self.labels_seen: Counter = Counter()
+        self.dropped: Counter = Counter()
+
+    def _letterbox(self, frame: np.ndarray) -> tuple[np.ndarray, float, float, float]:
+        import cv2
+
+        h, w = frame.shape[:2]
+        r = min(self.height / h, self.width / w)
+        nh, nw = round(h * r), round(w * r)
+        top, left = (self.height - nh) // 2, (self.width - nw) // 2
+        canvas = np.full((self.height, self.width, 3), 114, np.uint8)
+        canvas[top : top + nh, left : left + nw] = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        x = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
+        return np.ascontiguousarray(x), r, left, top
+
+    def __call__(self, frame: np.ndarray) -> Boxes:
+        import cv2
+
+        x, r, left, top = self._letterbox(frame)
+        out = self.session.run(None, {self.input_name: x})[0][0]  # (4 + classes, anchors)
+        scores = out[4:]
+        cls = scores.argmax(0)
+        conf = scores[cls, np.arange(scores.shape[1])]
+        keep = (conf >= self.conf) & np.isin(cls, list(self.kinds))
+        if not keep.any():
+            return Boxes.empty()
+        cx, cy, bw, bh = out[:4, keep]
+        conf, cls = conf[keep], cls[keep]
+        xyxy = np.stack([cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2], 1)
+        xyxy = (xyxy - [left, top, left, top]) / r
+        idx = cv2.dnn.NMSBoxes(
+            [[float(a), float(b), float(c - a), float(d - b)] for a, b, c, d in xyxy],
+            conf.astype(float).tolist(), self.conf, self.iou,
+        )
+        idx = np.asarray(idx, int).reshape(-1)
+        hh, ww = frame.shape[:2]
+        xyxy = np.clip(xyxy[idx], 0, [ww, hh, ww, hh])
+        return boxes_from_arrays(xyxy, conf[idx], cls[idx], self)
 
 
 def boxes_from_arrays(xyxy, conf, cls, det) -> Boxes:
@@ -242,13 +327,15 @@ def make(
 ):
     if name == "roboflow":
         return RoboflowDetector(model_id=model_id, conf=conf)
+    if name == "onnx" or (name == "yolo" and str(weights or default_weights()).endswith(".onnx")):
+        return OnnxDetector(weights or default_weights(), conf=conf)
     if name == "yolo":
         return UltralyticsDetector(weights=weights, imgsz=imgsz, conf=conf, device=device)
     if name == "blobs":
         from ..synthetic import BlobDetector
 
         return BlobDetector()
-    raise ValueError(f"unknown detector {name!r}: use yolo, roboflow or blobs")
+    raise ValueError(f"unknown detector {name!r}: use yolo, onnx, roboflow or blobs")
 
 
 def summary(det) -> dict:

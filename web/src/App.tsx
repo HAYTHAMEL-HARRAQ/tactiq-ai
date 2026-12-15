@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Calibrate } from "./Calibrate";
 import { MatchView } from "./MatchView";
+import { ServerStatus } from "./ServerStatus";
 import type { MatchRow } from "./types";
 
 const useHash = () => {
@@ -24,6 +25,7 @@ export const App = () => {
         <h1><a href="#/">TACTIQ AI</a></h1>
         <span>football video in, tactical analysis out</span>
       </header>
+      <ServerStatus />
       {calib ? <Calibrate id={Number(calib[1])} /> : match ? <MatchView id={Number(match[1])} /> : <Home />}
     </div>
   );

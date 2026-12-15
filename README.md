@@ -194,31 +194,43 @@ The match table is also the job queue (`SKIP LOCKED` on PostgreSQL). `tactiq ser
 worker thread inside the server; with `TACTIQ_WORKER=external`, `tactiq worker` runs in its own
 process, as in `docker-compose.yml`.
 
-## Hosting: model on a Hugging Face Space, website on Vercel
+## Hosting: API on Render's free plan, website on Vercel
 
-The model and the analysis need PyTorch and minutes of CPU time, which is more than Vercel's
-functions allow, so the work is split:
+The analysis takes minutes of CPU time, more than Vercel's functions allow, so the work is split:
 
-- **API and model on a Hugging Face Space** (Docker SDK, free CPU). `scripts/make_space.sh OUT`
-  gathers what the Space needs (the `space/` README and Dockerfile, the package, the dashboard
-  source and `models/bestfootball.pt`) into an empty folder to upload. The Space also serves the
-  dashboard itself, at `https://<user>-tactiq-ai.hf.space`.
+- **API and model on Render** (free web service: 512 MB of memory, 0.1 CPU, no card needed).
+  `render.yaml` is a Blueprint that builds `deploy/Dockerfile`, which serves the API and the
+  dashboard on one address, `https://tactiq-ai.onrender.com` or whatever name Render gives it.
 - **Website on Vercel**: import this repo, set the root directory to `web`, and set
-  `VITE_API_URL` to the Space's address. `web/vercel.json` holds the build settings. The API
+  `VITE_API_URL` to the Render address. `web/vercel.json` holds the build settings. The API
   allows calls from `*.vercel.app` and localhost; add a custom domain with `TACTIQ_CORS_ORIGINS`.
 
-A free CPU is slow, so the Space runs in light mode: it analyses the first `TACTIQ_MAX_SECONDS`
-(60) of a clip at about `TACTIQ_TARGET_FPS` (12.5) frames a second, and takes uploads up to
-`TACTIQ_MAX_UPLOAD_MB` (200). Unset the first two to analyse whole clips. The Space's disk is
-wiped when it restarts, so uploaded matches do not last. For a quick look at the model, the
-calibration page has **Check what the model sees**: one frame with the detector's boxes,
-class names and confidences, with no calibration needed (`GET /api/matches/{id}/detect.jpg?t=`).
-The Space must be public for a Vercel site to reach it, since a private Space only answers
-requests that carry a Hugging Face token.
+To fit in 512 MB the server leaves PyTorch and scikit-learn out:
+
+- the detector is `models/bestfootball-960.onnx`, your `bestfootball.pt` exported for ONNX Runtime
+  with a 544 x 960 input (`python scripts/export_onnx.py models/bestfootball.pt 960`). At 1280 the ONNX
+  export gave the same boxes as PyTorch; the smaller input may miss the smallest, farthest players. Pass a `.onnx` file in `TACTIQ_WEIGHTS`, or `TACTIQ_DETECTOR=onnx`, to use it anywhere;
+- `pip install ".[onnx,llm]"` installs the API without PyTorch or Ultralytics;
+- team colours use a small built-in k-means in place of scikit-learn's.
+
+Measured peak with these settings: about 400 MB for an upload, an analysis and a detection preview.
+
+A 0.1 CPU is slow (about a second a frame), so the server runs in light mode: it analyses the first
+`TACTIQ_MAX_SECONDS` (15) of a clip at `TACTIQ_TARGET_FPS` (5) frames a second, scaled down to
+`TACTIQ_MAX_WIDTH` (960) pixels wide, and takes uploads up to `TACTIQ_MAX_UPLOAD_MB` (100). The
+clicked landmarks are scaled with the video, so calibrate on the full-size frame as usual.
+Render's free service sleeps after 15 minutes without visits and takes about a minute to wake; the
+website shows a notice while it wakes. Its disk is wiped on every restart, sleep or deploy, so
+uploaded matches do not last. For a quick look at the model, the calibration page has
+**Check what the model sees**: one frame with the detector's boxes, class names and confidences,
+with no calibration needed (`GET /api/matches/{id}/detect.jpg?t=`).
+
+`space/` and `scripts/make_space.sh` build the same app as a Hugging Face Docker Space instead;
+Hugging Face now asks for a PRO plan to run a Docker Space on its free CPU.
 
 ## What has been tested, and what has not
 
-Everything so far ran on synthetic data with known ground truth. `pytest` runs 40 tests:
+Everything so far ran on synthetic data with known ground truth. `pytest` runs 41 tests:
 
 - **Passing:** on a simulated two-minute match, the completed passes found from player and ball
   positions match the true ones with at least 90% recall and 90% precision.
@@ -291,6 +303,6 @@ are the natural next steps. Neither is needed to analyse a match.
 The tracking and tactical metrics grew out of my earlier project, BALDCRO, and were extended
 here with kit colours, goalkeeper assignment, passing, shape, events, insights, the report and
 the web platform. Built with Ultralytics YOLO, ByteTrack (Roboflow `trackers`), Supervision,
-OpenCV, scikit-learn, FastAPI, SQLAlchemy, React and ReportLab.
+OpenCV, ONNX Runtime, FastAPI, SQLAlchemy, React and ReportLab.
 
 MIT licence.

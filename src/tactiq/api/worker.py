@@ -32,12 +32,20 @@ def _env_float(name: str) -> float | None:
     return float(v) if v else None
 
 
-def light_copy(src, dest, target_fps: float | None, max_seconds: float | None) -> tuple[object, int, float]:
-    """A shorter, lower-frame-rate copy of `src` for a small CPU, at the same resolution.
+def _env_int(name: str) -> int | None:
+    v = os.environ.get(name, "").strip()
+    return int(v) if v else None
 
-    Returns (path, stride, fps of the copy). Pixel positions do not change, so a calibration
-    clicked on the original still fits; only its frame numbers are divided by `stride`. With
-    nothing to cut, `src` itself comes back with stride 1.
+
+def light_copy(
+    src, dest, target_fps: float | None, max_seconds: float | None, max_width: int | None = None
+) -> tuple[object, int, float, float]:
+    """A shorter, lower-frame-rate and, with `max_width`, narrower copy of `src` for a small CPU.
+
+    Returns (path, stride, fps of the copy, scale). A calibration clicked on the original is
+    moved onto the copy by `light_calibration`: frame numbers divided by `stride`, pixel
+    positions multiplied by `scale`. With nothing to change, `src` itself comes back with
+    stride 1 and scale 1.
     """
     import math
     from pathlib import Path
@@ -47,14 +55,16 @@ def light_copy(src, dest, target_fps: float | None, max_seconds: float | None) -
     cap = cv2.VideoCapture(str(src))
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     stride = max(1, math.ceil(fps / target_fps - 1e-9)) if target_fps else 1
     keep = int(max_seconds * fps) if max_seconds else 0
-    if stride == 1 and (not keep or (total and total <= keep)):
+    scale = max_width / w if max_width and w > max_width else 1.0
+    if stride == 1 and scale == 1.0 and (not keep or (total and total <= keep)):
         cap.release()
-        return Path(src), 1, fps
+        return Path(src), 1, fps, 1.0
+    size = (round(w * scale / 2) * 2, round(h * scale / 2) * 2) if scale != 1.0 else (w, h)
     dest = Path(dest)
-    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    out = cv2.VideoWriter(str(dest), cv2.VideoWriter_fourcc(*"mp4v"), fps / stride, (w, h))
+    out = cv2.VideoWriter(str(dest), cv2.VideoWriter_fourcc(*"mp4v"), fps / stride, size)
     i = 0
     while True:
         if keep and i >= keep:
@@ -63,20 +73,25 @@ def light_copy(src, dest, target_fps: float | None, max_seconds: float | None) -
         if not ok:
             break
         if i % stride == 0:
-            out.write(frame)
+            out.write(frame if size == (w, h) else cv2.resize(frame, size, interpolation=cv2.INTER_AREA))
         i += 1
     cap.release()
     out.release()
-    return dest, stride, fps / stride
+    return dest, stride, fps / stride, size[0] / w
 
 
-def light_calibration(calibration: dict, stride: int) -> dict:
-    """Calibration frame numbers (1-based) moved onto a copy that keeps every `stride`-th frame."""
-    if stride == 1:
+def light_calibration(calibration: dict, stride: int, scale: float = 1.0) -> dict:
+    """A calibration moved onto a light copy: 1-based frame numbers onto a copy that keeps every
+    `stride`-th frame, and pixel positions onto a copy resized by `scale`."""
+    if stride == 1 and scale == 1.0:
         return calibration
     cal = json.loads(json.dumps(calibration))
     for k in cal.get("keyframes", []):
         k["frame"] = 1 + (int(k.get("frame", 1)) - 1) // stride
+        if scale != 1.0:
+            k["points"] = {n: [x * scale, y * scale] for n, (x, y) in k.get("points", {}).items()}
+    if scale != 1.0 and cal.get("image_size"):
+        cal["image_size"] = [round(v * scale) for v in cal["image_size"]]
     return cal
 
 
@@ -155,10 +170,11 @@ def process(match_id: int) -> None:
                 raise ValueError("calibrate the camera first: click at least 4 pitch landmarks on the first frame")
             source, stride = folder / video, 1
             target_fps, max_seconds = _env_float("TACTIQ_TARGET_FPS"), _env_float("TACTIQ_MAX_SECONDS")
-            if target_fps or max_seconds:
+            max_width = _env_int("TACTIQ_MAX_WIDTH")
+            if target_fps or max_seconds or max_width:
                 progress("preparing", 0.0)
-                source, stride, _ = light_copy(source, folder / "light.mp4", target_fps, max_seconds)
-                calibration = light_calibration(calibration, stride)
+                source, stride, _, scale = light_copy(source, folder / "light.mp4", target_fps, max_seconds, max_width)
+                calibration = light_calibration(calibration, stride, scale)
                 if max_frames:
                     max_frames = max(1, max_frames // stride)
             cal_path = folder / "calibration.json"
