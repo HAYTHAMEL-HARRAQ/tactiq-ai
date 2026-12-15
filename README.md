@@ -80,7 +80,7 @@ on, so a finding can always be checked against the data.
 From the command line:
 
 ```bash
-tactiq analyse match.mp4 --calibration cal.json --weights models/best.pt --teams "Home,Away" --half-time 2700
+tactiq analyse match.mp4 --calibration cal.json --weights models/FOOTBALLai.pt --teams "Home,Away" --half-time 2700
 tactiq report runs/match            # re-run the analysis on saved tracking, no video needed
 tactiq report runs/match --goals "754:0,3120:1" --score 0-0   # with the real goals: seconds into the video, team
 ```
@@ -101,7 +101,7 @@ Several keyframes follow a moving camera.
 
 ### Detection weights
 
-Put your weights at `models/best.pt`, or set `TACTIQ_WEIGHTS`. Class names are read from the
+Put your weights at `models/FOOTBALLai.pt` (or `models/best.pt`), or set `TACTIQ_WEIGHTS`; they are picked up without `--weights`. `models/*.pt` is git-ignored, so the weights stay out of the repo. Class names are read from the
 weights and mapped by name, so a model trained on mixed datasets works as it is. A model with
 the classes `Arbitre, Ballon, Football, Gardien, Joueur, Player, ball, big, person, player,
 refere, score` maps onto player, goalkeeper, referee and ball; `big` and `score` are dropped,

@@ -60,6 +60,7 @@ LABELS = {
     "sports ball": BALL,  # COCO
 }
 DEFAULT_WEIGHTS_ENV = "TACTIQ_WEIGHTS"
+OWN_WEIGHTS = ("models/FOOTBALLai.pt", "models/best.pt")
 
 
 def kind_of(label: str) -> int:
@@ -93,13 +94,17 @@ def class_map(names: dict[int, str] | list[str]) -> dict[int, int]:
 
 
 def default_weights() -> str:
-    """$TACTIQ_WEIGHTS, else models/best.pt when it exists, else the stock yolo11n.pt."""
+    """$TACTIQ_WEIGHTS, else your own weights in models/ (FOOTBALLai.pt, then best.pt) when they
+    exist, else the stock yolo11n.pt."""
     from pathlib import Path
 
     env = os.environ.get(DEFAULT_WEIGHTS_ENV, "").strip()
     if env:
         return env
-    return "models/best.pt" if Path("models/best.pt").exists() else "yolo11n.pt"
+    for own in OWN_WEIGHTS:
+        if Path(own).exists():
+            return own
+    return "yolo11n.pt"
 
 
 class UltralyticsDetector:

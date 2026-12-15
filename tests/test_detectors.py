@@ -17,3 +17,16 @@ def test_custom_12_classes_map_by_name():
 def test_coco_names():
     m = d.class_map({0: "person", 32: "sports ball", 2: "car"})
     assert m == {0: d.PLAYER, 32: d.BALL}
+
+
+def test_default_weights_prefers_your_own(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(d.DEFAULT_WEIGHTS_ENV, raising=False)
+    assert d.default_weights() == "yolo11n.pt"
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "best.pt").write_bytes(b"x")
+    assert d.default_weights() == "models/best.pt"
+    (tmp_path / "models" / "FOOTBALLai.pt").write_bytes(b"x")
+    assert d.default_weights() == "models/FOOTBALLai.pt"
+    monkeypatch.setenv(d.DEFAULT_WEIGHTS_ENV, "elsewhere.pt")
+    assert d.default_weights() == "elsewhere.pt"
