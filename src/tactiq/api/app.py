@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -50,6 +51,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="TACTIQ AI", version="0.1.0", lifespan=lifespan)
+
+# The dashboard can be hosted apart from the API (for example on Vercel, with the API on a
+# Hugging Face Space). Browsers then need CORS: Vercel addresses and localhost are allowed,
+# and $TACTIQ_CORS_ORIGINS (comma-separated) adds others, such as a custom domain.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in os.environ.get("TACTIQ_CORS_ORIGINS", "").split(",") if o.strip()],
+    allow_origin_regex=r"https://[a-z0-9-]+\.vercel\.app|http://(localhost|127\.0\.0\.1)(:\d+)?",
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Detections"],
+)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -217,6 +230,62 @@ def first_frame(match_id: int, t: float = 0.0):
         raise HTTPException(422, "could not read a frame from the video")
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])
     return Response(buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+_DETECTOR = {}
+KIND_COLOURS = {0: (60, 200, 60), 1: (0, 200, 255), 2: (40, 40, 230), 3: (255, 255, 255)}  # BGR
+
+
+def _detector():
+    """One detector per process, built the way a run builds it ($TACTIQ_DETECTOR, $TACTIQ_WEIGHTS)."""
+    from ..vision import detectors
+    from .worker import vision_config
+
+    cfg = vision_config()
+    key = (cfg.detector, cfg.weights, cfg.imgsz, cfg.device)
+    if key not in _DETECTOR:
+        _DETECTOR.clear()
+        _DETECTOR[key] = detectors.make(
+            cfg.detector, weights=cfg.weights, imgsz=cfg.imgsz, conf=0.25, device=cfg.device
+        )
+    return _DETECTOR[key]
+
+
+@app.get("/api/matches/{match_id}/detect.jpg")
+def detect_frame(match_id: int, t: float = 0.0):
+    """The frame at `t` seconds with the detector's boxes drawn on it. No calibration needed:
+    this is for checking what the model sees before running the full analysis."""
+    import cv2
+
+    m = _get(match_id)
+    if not m.video:
+        raise HTTPException(404, "this match has no video")
+    cap = cv2.VideoCapture(str(m.folder() / m.video))
+    if t > 0:
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+    ok, img = cap.read()
+    cap.release()
+    if not ok:
+        raise HTTPException(422, "could not read a frame at that time")
+    try:
+        boxes = _detector()(img)
+    except Exception as e:
+        raise HTTPException(500, f"the detector could not run: {e}") from e
+    counts: dict[str, int] = {}
+    thick = max(2, img.shape[1] // 640)
+    for (x1, y1, x2, y2), c, k, lab in zip(boxes.xyxy, boxes.confidence, boxes.kind, boxes.label, strict=True):
+        colour = KIND_COLOURS.get(int(k), (200, 200, 200))
+        p1, p2 = (int(x1), int(y1)), (int(x2), int(y2))
+        cv2.rectangle(img, p1, p2, colour, thick)
+        cv2.putText(img, f"{lab} {c:.2f}", (p1[0], max(12, p1[1] - 4)), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.4 * thick, colour, max(1, thick // 2), cv2.LINE_AA)
+        counts[lab] = counts.get(lab, 0) + 1
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return Response(
+        buf.tobytes(),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store", "X-Detections": json.dumps(counts)},
+    )
 
 
 class Calibration(BaseModel):

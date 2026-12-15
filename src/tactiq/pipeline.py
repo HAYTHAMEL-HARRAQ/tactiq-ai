@@ -72,6 +72,12 @@ def run(
         minimap=True,
         progress=lambda n, total: say("tracking", min(0.99, n / total) if total else 0.5),
     )
+    if not (out / "pitch.csv").exists():
+        raise ValueError(
+            "no players were tracked on the pitch: the detector found nobody in this clip, or the "
+            "calibration points do not match the camera view. Try a clip from a wide broadcast camera "
+            "and check the clicked landmarks"
+        )
     say("encoding video", 0.0)
     browser_video(out / "annotated.mp4")
     say("analysis", 0.0)

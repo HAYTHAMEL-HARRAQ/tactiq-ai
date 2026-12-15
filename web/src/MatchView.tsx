@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
+import { DetectPreview } from "./DetectPreview";
 import { ActionsPitch, AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
 import type { ActionTeam, Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
 
@@ -64,6 +65,7 @@ export const MatchView = ({ id }: { id: number }) => {
 };
 
 const Waiting = ({ row }: { row: MatchRow }) => (
+  <div className="stack">
   <div className="card stack">
     <h2>{row.title}</h2>
     {row.status === "failed" ? (
@@ -83,6 +85,8 @@ const Waiting = ({ row }: { row: MatchRow }) => (
         <p className="muted">Tracking runs at a few frames a second on a CPU; a GPU is much faster. You can leave this page.</p>
       </>
     )}
+  </div>
+  {row.kind === "video" && (row.status === "failed" || row.status === "uploaded") && <DetectPreview id={row.id} />}
   </div>
 );
 

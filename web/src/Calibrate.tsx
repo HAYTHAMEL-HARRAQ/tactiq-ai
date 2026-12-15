@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { DetectPreview } from "./DetectPreview";
 import { Pitch } from "./charts";
 import type { MatchRow } from "./types";
 
@@ -63,6 +64,7 @@ export const Calibrate = ({ id }: { id: number }) => {
         <h2>Calibrate the camera{match ? `: ${match.title}` : ""}</h2>
         <p className="muted">Pick a pitch marking on the right (or on the small pitch), then click where it is on the frame. Four points are the minimum; six or more spread across the picture give better positions. A fixed camera needs this once.</p>
       </div>
+      <DetectPreview id={id} />
       <div className="calib">
         <div className="card">
           <div className="chart">

@@ -194,9 +194,31 @@ The match table is also the job queue (`SKIP LOCKED` on PostgreSQL). `tactiq ser
 worker thread inside the server; with `TACTIQ_WORKER=external`, `tactiq worker` runs in its own
 process, as in `docker-compose.yml`.
 
+## Hosting: model on a Hugging Face Space, website on Vercel
+
+The model and the analysis need PyTorch and minutes of CPU time, which is more than Vercel's
+functions allow, so the work is split:
+
+- **API and model on a Hugging Face Space** (Docker SDK, free CPU). `scripts/make_space.sh OUT`
+  gathers what the Space needs (the `space/` README and Dockerfile, the package, the dashboard
+  source and `models/bestfootball.pt`) into an empty folder to upload. The Space also serves the
+  dashboard itself, at `https://<user>-tactiq-ai.hf.space`.
+- **Website on Vercel**: import this repo, set the root directory to `web`, and set
+  `VITE_API_URL` to the Space's address. `web/vercel.json` holds the build settings. The API
+  allows calls from `*.vercel.app` and localhost; add a custom domain with `TACTIQ_CORS_ORIGINS`.
+
+A free CPU is slow, so the Space runs in light mode: it analyses the first `TACTIQ_MAX_SECONDS`
+(60) of a clip at about `TACTIQ_TARGET_FPS` (12.5) frames a second, and takes uploads up to
+`TACTIQ_MAX_UPLOAD_MB` (200). Unset the first two to analyse whole clips. The Space's disk is
+wiped when it restarts, so uploaded matches do not last. For a quick look at the model, the
+calibration page has **Check what the model sees**: one frame with the detector's boxes,
+class names and confidences, with no calibration needed (`GET /api/matches/{id}/detect.jpg?t=`).
+The Space must be public for a Vercel site to reach it, since a private Space only answers
+requests that carry a Hugging Face token.
+
 ## What has been tested, and what has not
 
-Everything so far ran on synthetic data with known ground truth. `pytest` runs 34 tests:
+Everything so far ran on synthetic data with known ground truth. `pytest` runs 40 tests:
 
 - **Passing:** on a simulated two-minute match, the completed passes found from player and ball
   positions match the true ones with at least 90% recall and 90% precision.

@@ -81,3 +81,16 @@ def test_real_score_is_kept(client, tmp_path):
     m = client.patch(f"/api/matches/{mid}", json={"score": {"start": [1, 0], "goals": [[300, 1], [12.5, 0]]}}).json()
     assert m["score"]["goals"][0] == [12.5, 0]
     assert _score_args(m["score"]) == {"goals": [(12.5, 0), (300.0, 1)], "score_start": (1, 0)}
+
+
+def test_detect_preview_draws_boxes(client, tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("TACTIQ_DETECTOR", "blobs")
+    sim = synthetic.simulate(seconds=2, seed=1)
+    video = synthetic.render(sim, tmp_path / "clip.mp4")
+    mid = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}).json()["id"]
+    r = client.get(f"/api/matches/{mid}/detect.jpg?t=0.5")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    counts = json.loads(r.headers["x-detections"])
+    assert counts.get("person", 0) >= 5

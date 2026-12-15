@@ -21,6 +21,64 @@ log = logging.getLogger(__name__)
 
 DEMO_SECONDS = 180
 
+# Light mode for small CPU hosts such as a free Hugging Face Space. Both are off unless set.
+#   TACTIQ_MAX_SECONDS  analyse only the first N seconds of an upload
+#   TACTIQ_TARGET_FPS   keep every k-th frame so the clip runs at about this rate or less
+LIGHT_ENV = ("TACTIQ_MAX_SECONDS", "TACTIQ_TARGET_FPS")
+
+
+def _env_float(name: str) -> float | None:
+    v = os.environ.get(name, "").strip()
+    return float(v) if v else None
+
+
+def light_copy(src, dest, target_fps: float | None, max_seconds: float | None) -> tuple[object, int, float]:
+    """A shorter, lower-frame-rate copy of `src` for a small CPU, at the same resolution.
+
+    Returns (path, stride, fps of the copy). Pixel positions do not change, so a calibration
+    clicked on the original still fits; only its frame numbers are divided by `stride`. With
+    nothing to cut, `src` itself comes back with stride 1.
+    """
+    import math
+    from pathlib import Path
+
+    import cv2
+
+    cap = cv2.VideoCapture(str(src))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    stride = max(1, math.ceil(fps / target_fps - 1e-9)) if target_fps else 1
+    keep = int(max_seconds * fps) if max_seconds else 0
+    if stride == 1 and (not keep or (total and total <= keep)):
+        cap.release()
+        return Path(src), 1, fps
+    dest = Path(dest)
+    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    out = cv2.VideoWriter(str(dest), cv2.VideoWriter_fourcc(*"mp4v"), fps / stride, (w, h))
+    i = 0
+    while True:
+        if keep and i >= keep:
+            break
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if i % stride == 0:
+            out.write(frame)
+        i += 1
+    cap.release()
+    out.release()
+    return dest, stride, fps / stride
+
+
+def light_calibration(calibration: dict, stride: int) -> dict:
+    """Calibration frame numbers (1-based) moved onto a copy that keeps every `stride`-th frame."""
+    if stride == 1:
+        return calibration
+    cal = json.loads(json.dumps(calibration))
+    for k in cal.get("keyframes", []):
+        k["frame"] = 1 + (int(k.get("frame", 1)) - 1) // stride
+    return cal
+
 
 def _score_args(score: dict) -> dict:
     goals = score.get("goals")
@@ -95,10 +153,18 @@ def process(match_id: int) -> None:
                 raise ValueError("no video uploaded")
             if not calibration:
                 raise ValueError("calibrate the camera first: click at least 4 pitch landmarks on the first frame")
+            source, stride = folder / video, 1
+            target_fps, max_seconds = _env_float("TACTIQ_TARGET_FPS"), _env_float("TACTIQ_MAX_SECONDS")
+            if target_fps or max_seconds:
+                progress("preparing", 0.0)
+                source, stride, _ = light_copy(source, folder / "light.mp4", target_fps, max_seconds)
+                calibration = light_calibration(calibration, stride)
+                if max_frames:
+                    max_frames = max(1, max_frames // stride)
             cal_path = folder / "calibration.json"
             cal_path.write_text(json.dumps(calibration))
             result = pipeline.run(
-                folder / video,
+                source,
                 run,
                 calibration=cal_path,
                 cfg=vision_config(),
