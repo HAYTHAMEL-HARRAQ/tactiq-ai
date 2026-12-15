@@ -60,7 +60,7 @@ LABELS = {
     "sports ball": BALL,  # COCO
 }
 DEFAULT_WEIGHTS_ENV = "TACTIQ_WEIGHTS"
-OWN_WEIGHTS = ("models/FOOTBALLai.pt", "models/best.pt")
+OWN_WEIGHTS = ("models/bestfootball.pt", "models/FOOTBALLai.pt", "models/best.pt")
 
 
 def kind_of(label: str) -> int:
@@ -94,7 +94,7 @@ def class_map(names: dict[int, str] | list[str]) -> dict[int, int]:
 
 
 def default_weights() -> str:
-    """$TACTIQ_WEIGHTS, else your own weights in models/ (FOOTBALLai.pt, then best.pt) when they
+    """$TACTIQ_WEIGHTS, else your own weights in models/ (bestfootball.pt, FOOTBALLai.pt, then best.pt) when they
     exist, else the stock yolo11n.pt."""
     from pathlib import Path
 

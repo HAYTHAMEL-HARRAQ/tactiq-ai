@@ -28,5 +28,7 @@ def test_default_weights_prefers_your_own(tmp_path, monkeypatch):
     assert d.default_weights() == "models/best.pt"
     (tmp_path / "models" / "FOOTBALLai.pt").write_bytes(b"x")
     assert d.default_weights() == "models/FOOTBALLai.pt"
+    (tmp_path / "models" / "bestfootball.pt").write_bytes(b"x")
+    assert d.default_weights() == "models/bestfootball.pt"
     monkeypatch.setenv(d.DEFAULT_WEIGHTS_ENV, "elsewhere.pt")
     assert d.default_weights() == "elsewhere.pt"
