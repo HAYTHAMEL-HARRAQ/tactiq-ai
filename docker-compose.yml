@@ -4,7 +4,7 @@
 # worker: takes queued matches from PostgreSQL and runs tracking + analysis
 # db:     PostgreSQL (the match table is also the job queue)
 #
-# Put your YOLO weights at models/best.pt before building. Optional: ANTHROPIC_API_KEY in a
+# Your weights in models/ (bestfootball.pt first) are built into the image. Optional: ANTHROPIC_API_KEY in a
 # .env file next to this one for LLM-written reports (never commit that file).
 
 services:
@@ -22,7 +22,7 @@ services:
 
   api:
     build: .
-    ports: ["8000:8000"]
+    ports: ["${TACTIQ_PORT:-8000}:8000"]
     environment: &env
       DATABASE_URL: postgresql+psycopg://tactiq:tactiq@db:5432/tactiq
       TACTIQ_WORKER: external

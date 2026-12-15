@@ -1,0 +1,74 @@
+# Deploys TACTIQ AI to the Contabo VPS with Docker Compose (docker-compose.yml: API, worker, PostgreSQL).
+# Needs one repository secret: VPS_PASSWORD (the server's root password).
+# Optional repository variable: TACTIQ_PORT, if port 8000 is taken on the server.
+# Runs on every push to main, or by hand from the Actions tab.
+name: Deploy to VPS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+env:
+  VPS_HOST: 144.91.92.37
+  APP_DIR: /opt/tactiq-ai
+  PORT: ${{ vars.TACTIQ_PORT || '8000' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check the secret is set
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          if [ -z "$SSHPASS" ]; then
+            echo "::error::Add the VPS_PASSWORD secret in Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Install sshpass
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+
+      - name: Copy the code to the server
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          tar czf - --exclude=.git --exclude=web/node_modules . \
+            | sshpass -e ssh -o StrictHostKeyChecking=accept-new root@$VPS_HOST \
+              "mkdir -p $APP_DIR && tar xzf - -C $APP_DIR"
+
+      - name: Install Docker if needed, then build and start
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new root@$VPS_HOST bash -s <<SCRIPT
+          set -e
+          command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+          cd $APP_DIR
+          # stop early if another program (not this app) already listens on the port
+          if ss -ltn "sport = :$PORT" | grep -q LISTEN && [ -z "\$(docker compose ps -q api 2>/dev/null)" ]; then
+            echo "Port $PORT is already used by another program on the server:"
+            ss -ltnp "sport = :$PORT"
+            echo "Set the repository variable TACTIQ_PORT to a free port (for example 8100) and run again."
+            exit 1
+          fi
+          TACTIQ_PORT=$PORT docker compose up -d --build
+          docker compose ps
+          for i in \$(seq 1 60); do
+            curl -fs http://127.0.0.1:$PORT/api/health && exit 0
+            sleep 5
+          done
+          docker compose logs --tail 80 api
+          exit 1
+          SCRIPT
+
+      - name: Live address
+        run: echo "TACTIQ AI is live at http://$VPS_HOST:$PORT"
