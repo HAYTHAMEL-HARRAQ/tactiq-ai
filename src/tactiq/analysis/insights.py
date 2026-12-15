@@ -20,6 +20,12 @@ HALF_COMPLETION_DROP = 10.0
 HALF_WORK_RATE_DROP = 0.08
 HALF_LINE_SHIFT_M = 5.0
 HIGH_REGAINS = 3
+DANGEROUS_MIN_POSSESSIONS = 10
+DANGEROUS_SHARE_GAP = 8.0  # percentage points between the teams
+RECOVERY_MIN = 5
+GOOD_RECOVERY_SHARE = 40.0
+DRIVES_MIN = 3
+LOSS_REACTION_GAP_M = 15.0  # team metres in the 5 s after losing the ball
 
 
 def poss(name: str) -> str:
@@ -35,6 +41,75 @@ def _add(out, team, kind, title, detail, evidence, severity):
     out.append(
         {"team": team, "kind": kind, "title": title, "detail": detail, "evidence": evidence, "severity": severity}
     )
+
+
+def _actions(acts: dict, names: tuple[str, str], out: list) -> None:
+    """Findings from the possession and action measures (tactics/actions.py)."""
+    teams = acts.get("teams") or {}
+    if len(teams) < 2:
+        return
+    for t in (0, 1):
+        me, other = teams[str(t)], teams[str(1 - t)]
+        name, opp = names[t], names[1 - t]
+        dp, do = me["dangerous_possessions"], other["dangerous_possessions"]
+        np_me = me["players_per_possession"]["possessions"]
+        if (
+            np_me >= DANGEROUS_MIN_POSSESSIONS
+            and dp["share_pct"] is not None
+            and do["share_pct"] is not None
+            and dp["share_pct"] - do["share_pct"] >= DANGEROUS_SHARE_GAP
+        ):
+            _add(
+                out, t, "strength",
+                "More of their possessions end in a real chance",
+                f"{dp['count']} of {poss(name)} {np_me} possessions end with an unblocked shot on goal or a goal, "
+                f"against {do['count']} for {opp}.",
+                [_ev("Dangerous possessions", dp["share_pct"], "%", f"{dp['count']} of {np_me}"),
+                 _ev(f"Dangerous possessions, {opp}", do["share_pct"], "%",
+                     f"a gap of {DANGEROUS_SHARE_GAP:.0f} points or more")],
+                2,
+            )
+        rc = me["recoveries"]
+        if rc["count"] >= RECOVERY_MIN and rc["share_pct"] is not None:
+            if rc["share_pct"] >= GOOD_RECOVERY_SHARE:
+                _add(
+                    out, t, "strength",
+                    "Wins the ball with numbers ahead of it",
+                    f"In {rc['advantageous']} of {poss(name)} {rc['count']} recoveries, no more opponents stand "
+                    f"between the ball and {poss(opp)} goal than {name} have players there.",
+                    [_ev("Recoveries in advantageous positions", rc["share_pct"], "%",
+                         f"{rc['advantageous']} of {rc['count']}; {GOOD_RECOVERY_SHARE:.0f}% or more")],
+                    1,
+                )
+        dr = me["drives_past_line"]
+        if dr["count"] >= DRIVES_MIN and dr["count"] >= 2 * other["drives_past_line"]["count"]:
+            _add(
+                out, t, "strength",
+                "Carries the ball through the defensive line",
+                f"{name} dribble or carry past {opp}'s defensive line {dr['count']} times, "
+                f"against {other['drives_past_line']['count']} the other way.",
+                [_ev("Drives past the defensive line", dr["count"]),
+                 _ev(f"Drives past the defensive line, {opp}", other["drives_past_line"]["count"])],
+                1,
+            )
+        la, lo = me["distance_after_loss"], other["distance_after_loss"]
+        if (
+            la["losses"] >= 5
+            and lo["losses"] >= 5
+            and la["team_m_per_loss"] is not None
+            and lo["team_m_per_loss"] is not None
+            and lo["team_m_per_loss"] - la["team_m_per_loss"] >= LOSS_REACTION_GAP_M
+        ):
+            _add(
+                out, t, "weakness",
+                "Slow to react when the ball is lost",
+                f"In the 5 seconds after losing the ball, {poss(name)} players cover {la['team_m_per_loss']:.0f} m "
+                f"between them, against {lo['team_m_per_loss']:.0f} m for {opp}.",
+                [_ev("Team distance in the 5 s after a loss", la["team_m_per_loss"], "m", f"{la['losses']} losses"),
+                 _ev(f"Team distance in the 5 s after a loss, {opp}", lo["team_m_per_loss"], "m",
+                     f"{LOSS_REACTION_GAP_M:.0f} m more or above")],
+                2,
+            )
 
 
 def find(match: dict, halves: list[dict], events: list[dict], names: tuple[str, str]) -> list[dict]:
@@ -158,6 +233,8 @@ def find(match: dict, halves: list[dict], events: list[dict], names: tuple[str, 
                          f"{RELIANCE_SHARE * 100:.0f}% or more")],
                     1,
                 )
+
+    _actions(match.get("actions") or {}, names, out)
 
     if len(halves) == 2:
         a, b = halves

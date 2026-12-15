@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..tactics import metrics, passing, shape
+from ..tactics import actions, metrics, passing, shape
 from ..vision.calibration import LENGTH, WIDTH
 from ..vision import overlay
 from . import events as events_mod
@@ -99,8 +99,19 @@ def snapshot_formation(kin: pd.DataFrame, team: int, to_right: bool, min_frames:
     return f
 
 
-def segment(pos: pd.DataFrame, ball: pd.DataFrame | None, fps: float) -> dict:
-    """Every measure for one stretch of play (the match, or one half). Team 0 attacks right."""
+def segment(
+    pos: pd.DataFrame,
+    ball: pd.DataFrame | None,
+    fps: float,
+    keepers=(),
+    goals: list | None = None,
+    score_start: tuple[int, int] = (0, 0),
+    origin: int | None = None,
+) -> dict:
+    """Every measure for one stretch of play (the match, or one half). Team 0 attacks right.
+
+    `keepers` are goalkeeper track ids; `goals` (actions.Goal) replace goal detection;
+    `origin` is the frame that times are counted from."""
     to_right = {0: True, 1: False}
     kin = metrics.kinematics(pos, fps)
     play = kin[kin["team"] >= 0]
@@ -156,6 +167,16 @@ def segment(pos: pd.DataFrame, ball: pd.DataFrame | None, fps: float) -> dict:
             teams[str(t)]["passing"] = passing.summary(ps, t)
         out["_spells"] = spells
         out["_ball"] = b
+        back = {}
+        for t in (0, 1):
+            f = teams[str(t)].get("formation")
+            back[t] = int(str(f).split("-")[0]) if f else 4
+        act = actions.analyse(
+            kin, b, spells, ps, fps, to_right, keepers, back, goals, score_start,
+            origin if origin is not None else int(pos["frame"].min()),
+        )
+        out["actions"] = {k: v for k, v in act.items() if not k.startswith("_")}
+        out["_actions"] = act
     out["shape"] = shape.shape_by_phase(kin, owner, to_right, fps)
     for t in (0, 1):
         teams[str(t)]["shape"] = out["shape"][str(t)]
@@ -182,11 +203,16 @@ def analyse(
     half_time_s: float | None = None,
     writer: str = "auto",
     out: str | Path | None = None,
+    goals: list[tuple[float, int]] | None = None,
+    score_start: tuple[int, int] = (0, 0),
 ) -> dict:
     """Analyse a tracking folder and write `match.json` next to it (or to `out`).
 
     `half_time_s` is where the second half starts in the video; by default the clip is split
-    in the middle. `writer` is "rules", "llm" or "auto" (the LLM writer when a key is set)."""
+    in the middle. `writer` is "rules", "llm" or "auto" (the LLM writer when a key is set).
+    `goals` lists the goals as (seconds into the video, team 0 or 1), for when the camera does
+    not show them; `score_start` is the score when the clip starts. Both set the game state
+    (winning, drawing, losing) that the convex hull is split by."""
     from . import writer as writer_mod
 
     folder = Path(folder)
@@ -205,13 +231,19 @@ def analyse(
         split = None
     pos, ball, flipped = normalise(pos, ball, split)
 
-    whole = segment(pos, ball, fps)
+    teams_df = d["teams"]
+    keepers = teams_df.loc[teams_df["role"] == "goalkeeper", "track_id"].tolist() if "role" in teams_df else []
+    given = None
+    if goals is not None:
+        given = [actions.Goal(lo + int(round(s * fps)), int(t)) for s, t in goals]
+    whole = segment(pos, ball, fps, keepers, given, tuple(score_start), lo)
+    match_goals = whole.get("_actions", {}).get("_goals", given)
     halves = []
     if split is not None:
         for a, b in ((lo, split - 1), (split, hi)):
             p = pos[pos["frame"].between(a, b)]
             bl = ball[ball["frame"].between(a, b)] if ball is not None else None
-            halves.append(segment(p, bl, fps))
+            halves.append(segment(p, bl, fps, keepers, match_goals, tuple(score_start), lo))
 
     kit = summary.get("kit_colours", {})
     names = names or _default_names(kit)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { MatchEvent, NetNode, Network, TeamKey } from "./types";
+import type { Actions, MatchEvent, NetNode, Network, TeamKey } from "./types";
 
 const L = 105;
 const W = 68;
@@ -226,6 +226,58 @@ export const Replay = ({ frames, fps, nHome }: { frames: (number | null)[][]; fp
           {[1, 2, 4, 8].map((s) => <option key={s} value={s}>{s}x</option>)}
         </select>
       </div>
+    </div>
+  );
+};
+
+const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+/** One team's drives past the line (arrows), shots (diamonds, by outcome) and recoveries
+ * (dots, filled when won in an advantageous position). */
+export const ActionsPitch = ({ acts, team, name }: { acts: Actions; team: TeamKey; name: string }) => {
+  const t = useTip();
+  const tm = Number(team);
+  const c = teamVar(team);
+  const arrow = (x0: number, y0: number, x1: number, y1: number) => {
+    const a = Math.atan2(y1 - y0, x1 - x0);
+    const h = 2.2;
+    const p = (da: number) => `${x1 - h * Math.cos(a + da)},${y1 - h * Math.sin(a + da)}`;
+    return `${x1},${y1} ${p(0.45)} ${p(-0.45)}`;
+  };
+  const diamond = (x: number, y: number, r: number) => `${x},${y - r} ${x + r},${y} ${x},${y + r} ${x - r},${y}`;
+  return (
+    <div className="chart" ref={t.ref}>
+      <Pitch label={`${name}: drives, shots and recoveries`}>
+        {acts.recoveries.filter((r) => r.team === tm).map((r, i) => (
+          <g key={`r${i}`} onMouseMove={(e) => t.show(e, <><b>Recovery {clock(r.t)}</b>, track {r.track_id}<br />{r.opponents_ahead} opponents and {r.team_mates_ahead} team-mates ahead of the ball<br />{r.advantageous ? "Advantageous" : "Not advantageous"}</>)} onMouseLeave={t.hide}>
+            <circle cx={r.x} cy={r.y} r={1.1} fill={r.advantageous ? c : "var(--pitch)"} stroke={c} strokeWidth={0.45} />
+            <circle cx={r.x} cy={r.y} r={3} fill="transparent" />
+          </g>
+        ))}
+        {acts.drives.filter((d) => d.team === tm).map((d, i) => (
+          <g key={`d${i}`} onMouseMove={(e) => t.show(e, <><b>Drive {clock(d.t)}</b>, track {d.track_id}<br />past {d.opponents_passed} opponents ({d.defenders_passed} defenders)<br />{d.avg_speed_kmh} km/h average, {d.peak_speed_kmh} peak</>)} onMouseLeave={t.hide}>
+            <line x1={d.x0} y1={d.y0} x2={d.x1} y2={d.y1} stroke={c} strokeWidth={0.7} strokeLinecap="round" />
+            <polygon points={arrow(d.x0, d.y0, d.x1, d.y1)} fill={c} />
+            <line x1={d.x0} y1={d.y0} x2={d.x1} y2={d.y1} stroke="transparent" strokeWidth={4} />
+          </g>
+        ))}
+        {acts.shots.filter((s) => s.team === tm).map((s, i) => (
+          <g key={`s${i}`} onMouseMove={(e) => t.show(e, <><b>Shot {clock(s.t)}</b>{s.track_id != null && <>, track {s.track_id}</>}<br />{s.outcome}</>)} onMouseLeave={t.hide}>
+            <polygon points={diamond(s.x, s.y, 1.8)} stroke="var(--text-primary)" strokeWidth={0.4}
+              fill={s.outcome === "goal" ? "var(--text-primary)" : s.outcome === "saved" ? c : "var(--pitch)"} />
+            <circle cx={s.x} cy={s.y} r={3.5} fill="transparent" />
+          </g>
+        ))}
+      </Pitch>
+      <div className="legend" style={{ marginTop: 6 }}>
+        <span><svg width="22" height="10" aria-hidden><line x1="1" y1="5" x2="16" y2="5" stroke={c} strokeWidth="2" /><polygon points="21,5 15,1.5 15,8.5" fill={c} /></svg> drive past the line</span>
+        <span><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4.5" fill={c} /></svg> recovery, advantageous</span>
+        <span><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4" fill="none" stroke={c} strokeWidth="1.5" /></svg> recovery, not</span>
+        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill="var(--text-primary)" /></svg> goal</span>
+        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill={c} stroke="var(--text-primary)" /></svg> saved</span>
+        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill="none" stroke="var(--text-primary)" /></svg> blocked or wide</span>
+      </div>
+      {t.view}
     </div>
   );
 };

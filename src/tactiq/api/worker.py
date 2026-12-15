@@ -22,6 +22,14 @@ log = logging.getLogger(__name__)
 DEMO_SECONDS = 180
 
 
+def _score_args(score: dict) -> dict:
+    goals = score.get("goals")
+    return {
+        "goals": [(float(sec), int(t)) for sec, t in goals] if goals else None,
+        "score_start": tuple(score.get("start") or (0, 0)),
+    }
+
+
 def vision_config():
     from ..vision.tracking import VisionConfig
 
@@ -60,6 +68,7 @@ def process(match_id: int) -> None:
         folder, kind, names = m.folder(), m.kind, (m.team0, m.team1)
         video, calibration = m.video, m.calibration
         half_time_s, max_frames = m.half_time_s, m.max_frames
+        score = m.score or {}
 
     last = [0.0]
 
@@ -78,7 +87,7 @@ def process(match_id: int) -> None:
             sim = synthetic.simulate(seconds=DEMO_SECONDS)
             synthetic.as_tracking_folder(sim, run)
             progress("analysis", 0.0)
-            result = match_mod.analyse(run, names=names, half_time_s=half_time_s)
+            result = match_mod.analyse(run, names=names, half_time_s=half_time_s, **_score_args(score))
             progress("report", 0.0)
             pdf_mod.build(result, run / "report.pdf")
         else:
@@ -96,6 +105,7 @@ def process(match_id: int) -> None:
                 names=names,
                 half_time_s=half_time_s,
                 max_frames=max_frames,
+                **_score_args(score),
                 progress=progress,
             )
         db.update(match_id, status="done", stage="done", progress=1.0, summary=summary_of(result), error=None)

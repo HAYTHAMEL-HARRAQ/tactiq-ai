@@ -3,7 +3,9 @@
 Football video in, tactical analysis out. TACTIQ AI finds the players, goalkeepers, referees
 and ball in a match video, tracks them, splits the two teams by shirt colour and puts everyone
 on a 2D pitch. Then it measures what the teams did: possession, passing networks, shape and
-line heights, formations, transitions, first half against second half. A report writer turns
+line heights, formations, transitions, first half against second half, and nine possession and
+action measures (dangerous possessions, high intensity actions, drives past the defensive line,
+recoveries in advantageous positions and more). A report writer turns
 the numbers into plain findings, each tied to the measurement behind it, and the dashboard
 exports everything as a PDF.
 
@@ -43,6 +45,7 @@ video ─► detect (YOLO) ─► track (ByteTrack) ─► teams (k-means on shi
 |---|---|---|
 | Computer vision | YOLO detection with classes mapped by name; ByteTrack; team split by k-means on torso colour in Lab space; goalkeepers given to the team defending their end; camera calibration from clicked pitch landmarks, interpolated between keyframes for a panning camera | `src/tactiq/vision/` |
 | Tactical | Speed, distance, high-speed running and sprints; possession from ball control; passes, interceptions and duels; passing networks; team length, width, defensive line height and the gaps between lines, with and without the ball; formations; transitions; pitch control | `src/tactiq/tactics/` |
+| Possession and actions | Ball in play, shots and goals from the ball's path; possessions; the nine measures in [Possession and action measures](#possession-and-action-measures) | `src/tactiq/tactics/actions.py` |
 | AI analysis | Key events (regains, high regains, counters, long and progressive passes, long spells on the ball); strengths, weaknesses and half-time changes, each with its evidence; a written report | `src/tactiq/analysis/` |
 | Web platform | FastAPI, background processing, PostgreSQL or SQLite, React + TypeScript dashboard, PDF export | `src/tactiq/api/`, `web/`, `src/tactiq/report/` |
 
@@ -70,16 +73,22 @@ on, so a finding can always be checked against the data.
 2. Click at least four pitch markings on the first frame: corners, penalty box corners, the
    centre circle and so on. Six or more, spread across the picture, work better. The page shows
    how far off the fit is in metres and flags a point that looks mislabelled.
-3. Start the analysis. Progress shows in the match list, and the result opens in eight tabs:
-   overview, positions (heatmaps, average positions, shape), passing networks, halves, key
-   events, a 2D replay, the annotated video and the report.
+3. Start the analysis. Progress shows in the match list, and the result opens in nine tabs:
+   overview, positions (heatmaps, average positions, shape), passing networks, actions, halves,
+   key events, a 2D replay, the annotated video and the report.
 
 From the command line:
 
 ```bash
 tactiq analyse match.mp4 --calibration cal.json --weights models/best.pt --teams "Home,Away" --half-time 2700
 tactiq report runs/match            # re-run the analysis on saved tracking, no video needed
+tactiq report runs/match --goals "754:0,3120:1" --score 0-0   # with the real goals: seconds into the video, team
 ```
+
+Goals are detected from the ball, but a camera can miss one. Giving the real goals (team 0 is
+the lighter kit) makes the game state behind "convex hull when winning, drawing or losing"
+exact. In the web app the same goes in `PATCH /api/matches/{id}` as
+`{"score": {"start": [0, 0], "goals": [[754, 0], [3120, 1]]}}`, before the analysis runs.
 
 `cal.json` looks like this, with landmark names from `GET /api/landmarks`
 (for example `corner_top_left`, `halfway_top`, `left_box_top_front`, `centre_spot`).
@@ -104,6 +113,68 @@ needs `ROBOFLOW_API_KEY`.
 Keys are read from the environment only. For Docker, copy `.env.example` to `.env`, which is
 git-ignored.
 
+## Possession and action measures
+
+Nine measures, with the definitions and thresholds as given. All of them are in `match.json`
+under `match.actions` (and per half), on the dashboard's Actions tab and on their own page of
+the PDF. Positions are mirrored per half so each team always attacks the same way.
+
+| Measure | Definition used |
+|---|---|
+| Players per possession | Distinct players who touch the ball in one possession, counting the player who wins it and the one who loses it. A possession ends when the other team touches the ball or the ball goes dead. |
+| Dangerous possessions | Possessions that end with an unblocked shot on goal, scored or not, or that lead to an own goal. |
+| Convex hull area | Area of the outfield players' convex hull, goalkeeper left out. Median of two samples a second, ball in play, with and without the ball and by game state (winning, drawing, losing). |
+| High intensity actions | Runs above 28 km/h covering at least 10 m, ball in play, with or without the ball. Count, total distance and average distance per action. |
+| Rivals overtaken by pass | Opponents ahead of the ball when a completed forward pass is played and behind it when it is received. Also the distance from the receiver to the nearest opponent at that moment. |
+| Drives past the defensive line | Carries that move past at least two opponents, at least one a defender; in the defensive third one opponent is enough if it is a defender. The carrier averages over 15 km/h or peaks over 21 km/h. |
+| High-impact actions | Carries of at least 10 m and 3 s that end in the opponent's half and are followed by a shot on goal (or the post) within 10 s. |
+| Distance after losing possession | Distance each player covers in the 5 s after the team loses the ball; the team figure is the total for all players. |
+| Recoveries in advantageous positions | Recoveries where the opponents between the ball and the goal being attacked are no more than the recovering team's players there. |
+
+Choices the definitions leave open, made here:
+
+- **Defender:** one of the opponent's back line, taken as its deepest outfield players. How many
+  comes from the detected formation's first number (4 when there is none).
+- **Recoveries:** goalkeepers are left out on both sides. A recovering player counts as "there"
+  if level with the ball or ahead of it (1 m of slack).
+- **Shots** are found from the ball: at least 17 m/s, heading for goal from within 35 m, on a
+  line that crosses the goal line within 9 m of the centre, and not next touched by a team-mate.
+  The outcome is a goal (the ball crosses between the posts), saved (the opposition keeper
+  touches it next), blocked (an outfield opponent touches it next) or wide (the ball goes out).
+- **Ball in play** is broken only by the ball leaving the pitch, from the moment it is 0.5 m
+  past a line until the next touch. A whistle for a foul or offside is not seen, so the ball
+  counts as in play during those stoppages.
+- **Game state** comes from detected goals unless you give the real ones (`--goals`, or
+  `score` in the API). Before a clip that starts mid-match, give the score too (`--score`).
+
+### How far each one can be trusted from video
+
+Tested on simulated matches, where the truth is known, in two ways: the measures computed from
+the inferred events against the same measures computed from the simulator's own events (who had
+the ball, when it was dead, every shot), and the whole video path on a 70-second rendered clip.
+
+| Measure | From video | Why |
+|---|---|---|
+| Convex hull area | Good with a wide camera | Plain geometry, within 5% of the truth in simulation. It needs at least 8 outfielders in view, so a broadcast camera that follows the ball gives fewer samples and smaller areas. By game state is only as good as the score. |
+| High intensity actions | Good with a wide camera | Within one or two runs of the truth in simulation. On the rendered video one team came out at 19 runs against a true 18, the other at 5 against 10: when a track breaks mid-sprint, both halves can fall under 10 m. Speed also depends on the calibration. |
+| Distance after losing possession | Fair | Players off camera add nothing, so the team total runs low (175 m against 207 m on the rendered video). The per-player average holds up better. |
+| Rivals overtaken by pass | Fair | Rests on pass detection (about 90% recall and precision in simulation) and on seeing the opponents at both ends of the pass. |
+| Players per possession | Fair | Close to the truth in simulation (within 0.3 players). A player whose track breaks counts twice, and quick one-touch exchanges can be missed. |
+| Recoveries in advantageous positions | Fair | Needs every outfield player ahead of the ball. An opponent off camera near their goal makes a recovery look more advantageous than it was. |
+| Drives past the defensive line | Weak | Needs the whole back line in view and a clean carry by one track. Rare events, so a single miss moves the count. |
+| Dangerous possessions | Weak | Rests on shot detection. In simulation 8 of 9 shots were found with the right outcome (the miss was a blocked shot). On the rendered video the one shot was missed: the ball was lost at shot speed. |
+| High-impact actions | Weak | Needs both a clean carry and a detected shot. |
+
+What video alone cannot give:
+
+- **Ball height.** The pitch is flat, so a lob, a header and a shot over the bar look the same as
+  one along the ground. "On target" assumes the ball would pass under the bar.
+- **The score.** Goals are detected only when the camera shows the ball crossing the line; give
+  the real goals for an exact game state.
+- **Stoppages for fouls and offside,** as above.
+- **Who is the goalkeeper,** when the detector has no goalkeeper class. Then the deepest player
+  well behind the rest, near their own goal, is taken as the keeper.
+
 ## API
 
 | Method | Path | |
@@ -111,7 +182,7 @@ git-ignored.
 | GET | `/api/health` | status |
 | GET, POST | `/api/matches` | list matches, upload a video |
 | POST | `/api/demo` | queue a simulated match |
-| GET, PATCH, DELETE | `/api/matches/{id}` | one match, rename teams, delete |
+| GET, PATCH, DELETE | `/api/matches/{id}` | one match; rename teams, set the half-time split or the real score; delete |
 | GET | `/api/landmarks` | pitch landmark names and positions |
 | GET | `/api/matches/{id}/frame.jpg` | first frame, for calibration |
 | PUT | `/api/matches/{id}/calibration` | save clicked landmarks, returns the fit error |
@@ -125,18 +196,26 @@ process, as in `docker-compose.yml`.
 
 ## What has been tested, and what has not
 
-Everything so far ran on synthetic data with known ground truth. `pytest` runs 21 tests:
+Everything so far ran on synthetic data with known ground truth. `pytest` runs 34 tests:
 
 - **Passing:** on a simulated two-minute match, the completed passes found from player and ball
   positions match the true ones with at least 90% recall and 90% precision.
 - **Possession:** within 5 points of the truth.
 - **Halves:** the simulation moves one team's block higher after the break. The analysis
   measures that change and reports it as an insight with its numbers.
+- **Possession and actions:** on a simulated five-minute match with shots, goals, sprints and
+  dribbles, ball in play agrees with the truth in over 97% of frames, both goals' times and
+  teams are found, and shots are found with their outcome at 75% recall and 90% precision or
+  better. Each measure computed from the inferred events stays close to the same measure
+  computed from the simulator's own events. Small hand-built cases pin each definition: 10.4 m at
+  28.8 km/h counts and 8.8 m does not, a run during a dead ball does not count, an own goal makes
+  a possession dangerous, the defensive-third rule for drives, the speed rule, the hull without
+  the keeper.
 - **Video path:** a simulated match is drawn as a 70-second video from a fixed camera and goes
   through detection, ByteTrack, team split, calibration, analysis and the PDF. Positions land
-  0.49 m from the truth (median; 0.87 m at the 90th percentile), 94% of player detections get
-  the right team, the ball is found in 90% of frames, and possession comes out at 77.4% against
-  a true 74.2%.
+  0.50 m from the truth (median; 0.86 m at the 90th percentile), 93% of player detections get
+  the right team, the ball is found in 92% of frames, and possession comes out at 42.6% against
+  a true 36.0%.
 - **API:** upload, calibration checks, background processing, the analysis, the PDF and deletion.
 
 Not tested yet:
@@ -155,17 +234,20 @@ Not tested yet:
   4-4-1-1) can look alike. On the synthetic video both teams came out as 4-3-1-2 against a true
   4-4-2 and 4-3-3. When tracks are too broken to average per player, an identity-free method
   based on depth order is used instead. Treat the formation as a hint.
-- **Track fragmentation:** in the 70-second synthetic video, 23 people produced 158 tracks.
+- **Track fragmentation:** in the 70-second synthetic video, 23 people produced 174 tracks.
   Team-level numbers hold up; per-player numbers over a long match need re-identification.
 - **Calibration** is manual. A broadcast camera that pans needs a keyframe every time the view
   changes a lot; automatic pitch-line detection would remove that step.
+- **Shots, goals and the measures built on them** (dangerous possessions, high-impact actions)
+  come from a flat ball path; see [How far each one can be trusted from video](#how-far-each-one-can-be-trusted-from-video).
+  Give the real goals when you have them.
 
 ## Project layout
 
 ```
 src/tactiq/
   vision/      detectors, tracking, teams, calibration, overlays
-  tactics/     metrics, passing, shape
+  tactics/     metrics, passing, shape, actions (possessions, shots and the nine measures)
   analysis/    match (orchestration), events, insights, writer
   report/      figures and PDF
   api/         FastAPI app, database and job queue, worker

@@ -47,6 +47,8 @@ def run(
     cfg: VisionConfig | None = None,
     names: tuple[str, str] | None = None,
     half_time_s: float | None = None,
+    goals: list[tuple[float, int]] | None = None,
+    score_start: tuple[int, int] = (0, 0),
     writer: str = "auto",
     max_frames: int | None = None,
     progress: Callable[[str, float], None] | None = None,
@@ -73,7 +75,9 @@ def run(
     say("encoding video", 0.0)
     browser_video(out / "annotated.mp4")
     say("analysis", 0.0)
-    result = match_mod.analyse(out, names=names, half_time_s=half_time_s, writer=writer)
+    result = match_mod.analyse(
+        out, names=names, half_time_s=half_time_s, writer=writer, goals=goals, score_start=score_start
+    )
     if pdf:
         say("report", 0.0)
         from .report import pdf as pdf_mod

@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
 from ..vision.calibration import LANDMARKS, fit_homography, reprojection_error
@@ -141,12 +141,27 @@ def get_match(match_id: int):
     return _get(match_id).public()
 
 
+class ScoreIn(BaseModel):
+    """The real score, so game state (winning, drawing, losing) does not rest on goal detection."""
+
+    start: tuple[int, int] = (0, 0)
+    goals: list[tuple[float, int]] = []
+
+    @field_validator("goals")
+    @classmethod
+    def _teams(cls, v):
+        if any(t not in (0, 1) or s < 0 for s, t in v):
+            raise ValueError("each goal is [seconds, team] with team 0 or 1")
+        return sorted(v)
+
+
 class MatchEdit(BaseModel):
     title: str | None = None
     team0: str | None = None
     team1: str | None = None
     half_time_s: float | None = None
     max_frames: int | None = None
+    score: ScoreIn | None = None
 
 
 @app.patch("/api/matches/{match_id}")

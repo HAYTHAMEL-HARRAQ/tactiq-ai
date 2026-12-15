@@ -48,6 +48,8 @@ SYSTEM = (
     "You are a football performance analyst writing a short match report for a coach. "
     "You are given measurements taken automatically from match video. Use only these facts: "
     "do not invent goals, shots, scores, player names or events that are not in the data. "
+    "Shots, goals and the score are detected from the ball's path (or given by the user when "
+    "score.goals_from is 'given'); a detected shot can be missed or misread, so call them detected. "
     "Track numbers are tracker ids, not shirt numbers; call them 'track N'. "
     "Every strength and weakness must cite the number it rests on. "
     "Write plain English for a coach, short sentences, no jargon beyond normal football terms."
@@ -78,8 +80,20 @@ def facts(m: dict) -> dict:
             "pitch_control_pct": mt.get("pitch_control_pct"),
             "shape": mt.get("shape"),
         }
+    acts = m["match"].get("actions") or {}
+    for t in ("0", "1"):
+        a = (acts.get("teams") or {}).get(t)
+        if a:
+            teams[names[t]]["actions"] = {
+                k: {kk: vv for kk, vv in v.items() if kk not in ("distribution", "top_players")}
+                for k, v in a.items()
+            }
     return {
         "minutes_analysed": m["match"]["minutes"],
+        "score": acts.get("score"),
+        "shots": [
+            {"t": s["t"], "team": names[str(s["team"])], "outcome": s["outcome"]} for s in acts.get("shots", [])
+        ][:30],
         "teams": teams,
         "halves": m.get("comparison", []),
         "insights": [

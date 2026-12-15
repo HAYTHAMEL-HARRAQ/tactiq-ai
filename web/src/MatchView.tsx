@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import { AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
-import type { Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
+import { ActionsPitch, AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
+import type { ActionTeam, Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
 
-const TABS = ["Overview", "Positions", "Passing", "Halves", "Key events", "Replay", "Video", "Report"] as const;
+const TABS = ["Overview", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
 type Tab = (typeof TABS)[number];
 const KEYS: TeamKey[] = ["0", "1"];
 
@@ -53,6 +53,7 @@ export const MatchView = ({ id }: { id: number }) => {
       {tab === "Overview" && <Overview d={data} names={names} />}
       {tab === "Positions" && <Positions d={data} names={names} />}
       {tab === "Passing" && <Passing d={data} names={names} />}
+      {tab === "Actions" && <ActionsTab d={data} names={names} />}
       {tab === "Halves" && <Halves d={data} names={names} />}
       {tab === "Key events" && <Events d={data} names={names} />}
       {tab === "Replay" && <ReplayTab d={data} />}
@@ -205,6 +206,80 @@ export const Passing = ({ d, names }: P) => {
         ]} />
         <p className="muted">Passes are read from who is nearest the ball: a spell of control by one player followed by a spell by a teammate. A failed pass is one the other team picks up.</p>
       </div>
+    </div>
+  );
+};
+
+type ARow = [string, (t: ActionTeam) => string, string?];
+
+const ActionTable = ({ teams, names, rows }: { teams: Record<TeamKey, ActionTeam>; names: [string, string]; rows: ARow[] }) => (
+  <table>
+    <thead><tr><th /><th className="num">{names[0]}</th><th className="num">{names[1]}</th></tr></thead>
+    <tbody>
+      {rows.map(([label, f, help]) => (
+        <tr key={label}>
+          <td>{label}{help && <div className="muted" style={{ fontSize: 12 }}>{help}</div>}</td>
+          {KEYS.map((k) => <td key={k} className="num">{f(teams[k])}</td>)}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+);
+
+export const ActionsTab = ({ d, names }: P) => {
+  const a = d.match.actions;
+  if (!a) return <div className="card"><p className="muted">This analysis was made before the action measures existed. Run it again to see them.</p></div>;
+  const sc = a.score;
+  const states = ["winning", "drawing", "losing"] as const;
+  return (
+    <div className="stack">
+      <div className="card">
+        <p style={{ margin: 0 }}>
+          Ball in play {fmt(a.ball_in_play_pct, "%")} of the clip. Score {sc.start[0]}-{sc.start[1]} at the start and {sc.end[0]}-{sc.end[1]} at the end,
+          {sc.goals_from === "given" ? " from the goals you entered" : " from goals detected in the ball's path"}. {a.shots.length} shots detected.
+        </p>
+      </div>
+      <div className="grid2">
+        <div className="card">
+          <h3>Possession</h3>
+          <ActionTable teams={a.teams} names={names} rows={[
+            ["Possessions", (t) => fmt(t.players_per_possession.possessions)],
+            ["Players per possession", (t) => fmt(t.players_per_possession.mean, "", 1), "Everyone who touched the ball, including whoever won and lost it"],
+            ["Dangerous possessions", (t) => `${t.dangerous_possessions.count} (${fmt(t.dangerous_possessions.share_pct, "%")})`, "Ended in an unblocked shot on goal, a goal, or an own goal"],
+            ["Shots, unblocked on goal / all", (t) => `${t.dangerous_possessions.shots_on_goal_unblocked} / ${t.dangerous_possessions.shots}`],
+            ["Rivals overtaken by pass", (t) => fmt(t.rivals_overtaken.total), "Opponents bypassed by completed forward passes"],
+            ["  per forward pass", (t) => fmt(t.rivals_overtaken.per_forward_pass, "", 2)],
+            ["  nearest opponent at reception", (t) => fmt(t.rivals_overtaken.nearest_opponent_m, " m", 1)],
+            ["Drives past the defensive line", (t) => fmt(t.drives_past_line.count), "Past 2+ opponents incl. a defender (1 from the defensive third), over 15 km/h average or 21 km/h peak"],
+            ["High-impact actions", (t) => fmt(t.high_impact.count), "Carries of 10 m and 3 s into the opponent half, then a shot on goal within 10 s"],
+            ["Recoveries in advantageous positions", (t) => `${t.recoveries.advantageous} of ${t.recoveries.count}`, "No more opponents than team-mates between the ball and the goal attacked"],
+          ]} />
+        </div>
+        <div className="card">
+          <h3>Running and shape</h3>
+          <ActionTable teams={a.teams} names={names} rows={[
+            ["High intensity actions", (t) => fmt(t.high_intensity.count), "Over 28 km/h for 10 m or more, ball in play"],
+            ["  total distance", (t) => fmt(t.high_intensity.distance_m, " m")],
+            ["  average per action", (t) => fmt(t.high_intensity.avg_m, " m", 1)],
+            ["  with / without the ball", (t) => `${t.high_intensity.with_ball.count} / ${t.high_intensity.without_ball.count}`],
+            ["Distance in 5 s after losing the ball", (t) => fmt(t.distance_after_loss.team_m_per_loss, " m"), "All players together, per loss"],
+            ["  per player", (t) => fmt(t.distance_after_loss.player_m_per_loss, " m", 1)],
+            ["Convex hull (median)", (t) => fmt(t.convex_hull_m2.all, " m²"), "Area of the outfield players, keeper left out"],
+            ["  with the ball", (t) => fmt(t.convex_hull_m2.in_possession, " m²")],
+            ["  without the ball", (t) => fmt(t.convex_hull_m2.out_of_possession, " m²")],
+            ...states.map((s): ARow => [`  when ${s}`, (t) => fmt(t.convex_hull_m2.by_state?.[s]?.all, " m²")]),
+          ]} />
+        </div>
+      </div>
+      <div className="grid2">
+        {KEYS.map((k) => (
+          <div className="card" key={k}><h3>{names[Number(k) as 0 | 1]}</h3><ActionsPitch acts={a} team={k} name={names[Number(k) as 0 | 1]} /></div>
+        ))}
+      </div>
+      <p className="muted">
+        Shots and goals are read from the ball's path on a flat pitch, so a lob or a shot over the bar can be misread and a shot off camera is missed.
+        Enter the real goals to make the game state exact. The README rates how far each measure can be trusted from video.
+      </p>
     </div>
   );
 };

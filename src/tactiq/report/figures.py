@@ -130,3 +130,38 @@ def possession_bar(m: dict) -> bytes:
     ax.set_xlim(0, 100)
     ax.axis("off")
     return _png(fig)
+
+
+def actions_map(m: dict) -> bytes:
+    """Per team: drives past the line (arrows), shots by outcome, and ball recoveries
+    (filled when won in an advantageous position)."""
+    cols = team_colours(m)
+    acts = m["match"].get("actions") or {}
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.4))
+    for i, t in enumerate(("0", "1")):
+        tm = int(t)
+        ax = pitch(axes[i], f"{m['teams'][t]['name']}: drives, shots and recoveries")
+        for d in acts.get("drives", []):
+            if d["team"] == tm:
+                ax.annotate("", xy=(d["x1"], d["y1"]), xytext=(d["x0"], d["y0"]), zorder=3,
+                            arrowprops={"arrowstyle": "-|>", "color": cols[i], "lw": 1.6})
+        for r in acts.get("recoveries", []):
+            if r["team"] == tm:
+                ax.scatter(r["x"], r["y"], s=22, zorder=3, lw=1, edgecolor=cols[i],
+                           color=cols[i] if r["advantageous"] else "white")
+        for s in acts.get("shots", []):
+            if s["team"] == tm:
+                face = {"goal": "#111827", "saved": cols[i]}.get(s["outcome"], "white")
+                ax.scatter(s["x"], s["y"], s=70, marker="*", zorder=4, color=face, edgecolor=INK, lw=0.7)
+    from matplotlib.lines import Line2D
+
+    handles = [
+        Line2D([], [], color=INK, lw=1.6, marker=">", markevery=[1], label="drive past the line"),
+        Line2D([], [], ls="", marker="o", color=INK, label="recovery, advantageous"),
+        Line2D([], [], ls="", marker="o", markerfacecolor="white", color=INK, label="recovery, not"),
+        Line2D([], [], ls="", marker="*", markersize=10, color="#111827", label="shot: goal"),
+        Line2D([], [], ls="", marker="*", markersize=10, markerfacecolor="#9ca3af", color=INK, label="saved"),
+        Line2D([], [], ls="", marker="*", markersize=10, markerfacecolor="white", color=INK, label="blocked or wide"),
+    ]
+    fig.legend(handles=handles, loc="lower center", ncol=6, fontsize=7, frameon=False, bbox_to_anchor=(0.5, -0.04))
+    return _png(fig)

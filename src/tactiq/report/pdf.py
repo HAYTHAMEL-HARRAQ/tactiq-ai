@@ -136,6 +136,70 @@ def build(m: dict, path: str | Path) -> Path:
     story.append(_img(figures.networks(m), 175))
     story.append(_img(figures.average_positions(m), 120))
 
+    acts = m["match"].get("actions") or {}
+    if acts.get("teams"):
+        story.append(PageBreak())
+        story.append(P("Possession and actions", "h2"))
+        sc = acts.get("score") or {}
+        shots = acts.get("shots", [])
+        line = f"Ball in play {_v(acts.get('ball_in_play_pct'), '%')} of the clip. "
+        if sc.get("end"):
+            line += (f"Score {sc['start'][0]}-{sc['start'][1]} at the start, {sc['end'][0]}-{sc['end'][1]} at the end "
+                     f"({'from the goals you entered' if sc.get('goals_from') == 'given' else 'goals detected from the ball'}). ")
+        line += f"{len(shots)} shots detected."
+        story.append(P(line))
+        at = {t: acts["teams"][t] for t in ("0", "1")}
+
+        def g(*keys):
+            def f(d):
+                for k in keys:
+                    d = (d or {}).get(k)
+                return d
+            return f
+
+        rows = [["", names[0], names[1]]]
+        for label, get, unit in [
+            ("Possessions", g("players_per_possession", "possessions"), ""),
+            ("Players per possession (mean)", g("players_per_possession", "mean"), ""),
+            ("Dangerous possessions", g("dangerous_possessions", "count"), ""),
+            ("  share of possessions", g("dangerous_possessions", "share_pct"), "%"),
+            ("Shots: unblocked on goal / all", lambda d: f"{d['dangerous_possessions']['shots_on_goal_unblocked']} / {d['dangerous_possessions']['shots']}", ""),
+            ("Convex hull, all (median)", g("convex_hull_m2", "all"), " m²"),
+            ("  in possession", g("convex_hull_m2", "in_possession"), " m²"),
+            ("  out of possession", g("convex_hull_m2", "out_of_possession"), " m²"),
+            ("High intensity actions (>28 km/h, 10 m+)", g("high_intensity", "count"), ""),
+            ("  total distance", g("high_intensity", "distance_m"), " m"),
+            ("  average per action", g("high_intensity", "avg_m"), " m"),
+            ("  with / without the ball", lambda d: f"{d['high_intensity']['with_ball']['count']} / {d['high_intensity']['without_ball']['count']}", ""),
+            ("Rivals overtaken by pass", g("rivals_overtaken", "total"), ""),
+            ("  per completed forward pass", g("rivals_overtaken", "per_forward_pass"), ""),
+            ("  nearest opponent at reception (median)", g("rivals_overtaken", "nearest_opponent_m"), " m"),
+            ("Drives past the defensive line", g("drives_past_line", "count"), ""),
+            ("High-impact actions", g("high_impact", "count"), ""),
+            ("Distance in 5 s after losing the ball, team", g("distance_after_loss", "team_m_per_loss"), " m"),
+            ("  per player", g("distance_after_loss", "player_m_per_loss"), " m"),
+            ("Recoveries", g("recoveries", "count"), ""),
+            ("  in advantageous positions", g("recoveries", "advantageous"), ""),
+        ]:
+            rows.append([label, _v(get(at["0"]), unit), _v(get(at["1"]), unit)])
+        story.append(_table(rows, (90, 40, 40)))
+        hs = [["Convex hull by game state (median)", names[0], names[1]]]
+        for state in ("winning", "drawing", "losing"):
+            vals = [(at[t]["convex_hull_m2"].get("by_state") or {}).get(state, {}).get("all") for t in ("0", "1")]
+            if any(v is not None for v in vals):
+                hs.append([f"  {state}", _v(vals[0], " m²"), _v(vals[1], " m²")])
+        if len(hs) > 1:
+            story.append(Spacer(1, 2 * mm))
+            story.append(_table(hs, (90, 40, 40)))
+        story.append(Spacer(1, 3 * mm))
+        story.append(_img(figures.actions_map(m), 175))
+        story.append(P(
+            "Shots and goals come from the ball's path in 2D: a lob or a shot over the bar can be misread, and a shot "
+            "the camera does not show is missed. Game state uses the goals you entered when you gave them. "
+            "The README says how far each measure can be trusted from video.",
+            "small",
+        ))
+
     if m.get("comparison"):
         story.append(PageBreak())
         story.append(P("First half against second half", "h2"))
@@ -157,7 +221,7 @@ def build(m: dict, path: str | Path) -> Path:
     story.append(P(
         "How to read this: everything here is measured from player and ball positions that the computer vision "
         "pipeline estimated from the video. Players off camera are missing, and the ball is not seen in every frame, "
-        "so possession and passes are estimates. Shots and goals are not detected.",
+        "so possession, passes, shots and goals are estimates.",
         "small",
     ))
 

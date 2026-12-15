@@ -19,6 +19,32 @@ def _names(s: str | None):
     return tuple(a)
 
 
+def _goals(s: str | None):
+    """'754:0,3120:1' -> [(754.0, 0), (3120.0, 1)]: seconds into the video, scoring team."""
+    if not s:
+        return None
+    out = []
+    for part in s.split(","):
+        try:
+            sec, team = part.split(":")
+            out.append((float(sec), int(team)))
+        except ValueError:
+            raise SystemExit("--goals takes 'seconds:team,...', e.g. '754:0,3120:1' (team 0 = light shirts)") from None
+        if out[-1][1] not in (0, 1):
+            raise SystemExit("--goals: the team is 0 (light shirts) or 1")
+    return out
+
+
+def _score(s: str | None):
+    if not s:
+        return (0, 0)
+    try:
+        a, b = (int(x) for x in s.split("-"))
+    except ValueError:
+        raise SystemExit("--score takes the score when the clip starts, e.g. '1-0'") from None
+    return (a, b)
+
+
 def cmd_analyse(a):
     from . import pipeline
     from .vision.tracking import VisionConfig
@@ -35,6 +61,7 @@ def cmd_analyse(a):
     r = pipeline.run(
         a.video, a.out, a.calibration, cfg, names=_names(a.teams), half_time_s=a.half_time,
         writer=a.writer, max_frames=a.max_frames, progress=progress, pdf=not a.no_pdf,
+        goals=_goals(a.goals), score_start=_score(a.score),
     )
     print(file=sys.stderr)
     _print_report(r, a.out)
@@ -44,7 +71,10 @@ def cmd_report(a):
     from .analysis import match
     from .report import pdf
 
-    r = match.analyse(a.folder, names=_names(a.teams), half_time_s=a.half_time, writer=a.writer)
+    r = match.analyse(
+        a.folder, names=_names(a.teams), half_time_s=a.half_time, writer=a.writer,
+        goals=_goals(a.goals), score_start=_score(a.score),
+    )
     if not a.no_pdf:
         pdf.build(r, Path(a.folder) / "report.pdf")
     _print_report(r, a.folder)
@@ -118,6 +148,11 @@ def main(argv=None):
         sp.add_argument("--writer", default="auto", choices=["auto", "rules", "llm"],
                         help="who writes the report: rules, an LLM (needs ANTHROPIC_API_KEY) or auto")
 
+    def score(sp):
+        sp.add_argument("--goals", help="the real goals, 'seconds:team,...' (team 0 = light shirts); "
+                        "replaces goal detection, so the game state is right")
+        sp.add_argument("--score", help="score when the clip starts, light shirts first, e.g. '1-0'")
+
     s = sub.add_parser("analyse", help="video -> tracking, analysis, PDF")
     s.add_argument("video")
     s.add_argument("--calibration", required=True, help="JSON of clicked pitch landmarks (see README)")
@@ -130,6 +165,7 @@ def main(argv=None):
     s.add_argument("--max-frames", type=int)
     s.add_argument("--no-pdf", action="store_true")
     common(s)
+    score(s)
     s.set_defaults(fn=cmd_analyse)
 
     s = sub.add_parser("report", help="analyse a tracking folder again (no video needed)")
@@ -137,6 +173,7 @@ def main(argv=None):
     s.add_argument("--half-time", type=float)
     s.add_argument("--no-pdf", action="store_true")
     common(s)
+    score(s)
     s.set_defaults(fn=cmd_report)
 
     s = sub.add_parser("demo", help="simulate a match and analyse it, no video or GPU needed")

@@ -51,6 +51,8 @@ class Match(Base):
     half_time_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_frames: Mapped[int | None] = mapped_column(Integer, nullable=True)
     calibration: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # the real score, when known: {"start": [0, 0], "goals": [[754.0, 0], ...]} (seconds into the video, team)
+    score: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # headline numbers for the list
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
@@ -73,6 +75,7 @@ class Match(Base):
             "has_video": bool(self.video),
             "calibrated": bool(self.calibration),
             "half_time_s": self.half_time_s,
+            "score": self.score,
             "summary": self.summary,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
@@ -90,8 +93,20 @@ def engine():
         kw = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {"pool_pre_ping": True}
         _engine = create_engine(url, **kw)
         Base.metadata.create_all(_engine)
+        _add_missing_columns(_engine)
         _Session = sessionmaker(_engine, expire_on_commit=False)
     return _engine
+
+
+def _add_missing_columns(eng) -> None:
+    """A database made by an older version gets the columns added since (all nullable)."""
+    from sqlalchemy import inspect, text
+
+    have = {c["name"] for c in inspect(eng).get_columns("matches")}
+    with eng.begin() as c:
+        for col in Match.__table__.columns:
+            if col.name not in have and col.nullable:
+                c.execute(text(f"ALTER TABLE matches ADD COLUMN {col.name} {col.type.compile(eng.dialect)}"))
 
 
 def reset():

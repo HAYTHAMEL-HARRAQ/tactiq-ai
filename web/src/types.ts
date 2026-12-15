@@ -12,6 +12,7 @@ export type MatchRow = {
   has_video: boolean;
   calibrated: boolean;
   half_time_s: number | null;
+  score: { start: [number, number]; goals: [number, number][] } | null;
   summary: {
     headline: string | null;
     writer: string;
@@ -64,11 +65,49 @@ export type Pass = {
   length_m: number; progressive: boolean; kind: string;
 };
 
+export type Hull = { all: number | null; in_possession: number | null; out_of_possession: number | null };
+
+export type ActionTeam = {
+  players_per_possession: { possessions: number; mean: number | null; median: number | null; max: number | null; distribution: Record<string, number> };
+  dangerous_possessions: { count: number; share_pct: number | null; shots: number; shots_on_goal_unblocked: number; blocked: number; goals: number; own_goals_for: number };
+  convex_hull_m2: Hull & { samples: number; by_state: Partial<Record<"winning" | "drawing" | "losing", Hull>> };
+  high_intensity: {
+    count: number; distance_m: number; avg_m: number | null;
+    with_ball: { count: number; distance_m: number }; without_ball: { count: number; distance_m: number };
+    top_players: { track_id: number; count: number; distance_m: number }[];
+  };
+  rivals_overtaken: { forward_passes: number; total: number; per_forward_pass: number | null; passes_overtaking: number; nearest_opponent_m: number | null };
+  drives_past_line: { count: number; from_defensive_third: number; opponents_passed: number };
+  high_impact: { count: number };
+  distance_after_loss: { losses: number; team_m_per_loss: number | null; player_m_per_loss: number | null;
+    top_players: { track_id: number; losses: number; m_per_loss: number }[] };
+  recoveries: { count: number; advantageous: number; share_pct: number | null };
+};
+
+export type Shot = { t: number; frame: number; team: number; track_id: number | null; x: number; y: number; outcome: "goal" | "saved" | "blocked" | "wide"; on_goal_unblocked: boolean };
+export type Drive = { t: number; team: number; track_id: number; x0: number; y0: number; x1: number; y1: number;
+  opponents_passed: number; defenders_passed: number; from_defensive_third: boolean; avg_speed_kmh: number; peak_speed_kmh: number };
+export type Recovery = { t: number; team: number; track_id: number; x: number; y: number; opponents_ahead: number; team_mates_ahead: number; advantageous: boolean };
+export type HighImpact = { t: number; team: number; track_id: number; carry_m: number; carry_s: number; shot_t: number; shot_outcome: string };
+
+export type Actions = {
+  ball_in_play_pct: number | null;
+  score: { start: [number, number]; end: [number, number]; goals_from: "given" | "detected" };
+  goals: { t: number; team: number; own_goal: boolean }[];
+  shots: Shot[];
+  possessions: { t: number; team: number; seconds: number; players: number; dangerous: boolean; start_reason: string; end_reason: string }[];
+  teams: Record<TeamKey, ActionTeam>;
+  drives: Drive[];
+  high_impact: HighImpact[];
+  recoveries: Recovery[];
+};
+
 export type Segment = {
   seconds: number; minutes: number;
   teams: Record<TeamKey, TeamStats>;
   passes: Pass[];
   networks?: Record<TeamKey, Network>;
+  actions?: Actions;
 };
 
 export type Evidence = { measure: string; value: number | string; unit: string; context: string };

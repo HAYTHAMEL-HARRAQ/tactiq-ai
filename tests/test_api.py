@@ -38,6 +38,8 @@ def test_demo_end_to_end(client):
     assert m["summary"]["headline"]
     a = client.get(f"/api/matches/{mid}/analysis").json()
     assert a["insights"] and a["match"]["networks"]
+    assert "high_intensity" in a["match"]["actions"]["teams"]["0"]
+    assert not any(k.startswith("_") for k in a["match"]["actions"])
     pdf = client.get(f"/api/matches/{mid}/files/report.pdf")
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
     assert client.get(f"/api/matches/{mid}/files/summary.txt").status_code == 404
@@ -67,3 +69,15 @@ def test_upload_needs_calibration(client, tmp_path):
 def test_rejects_non_video(client):
     r = client.post("/api/matches", files={"video": ("notes.txt", io.BytesIO(b"hi"), "text/plain")})
     assert r.status_code == 400
+
+
+def test_real_score_is_kept(client, tmp_path):
+    from tactiq.api.worker import _score_args
+
+    sim = synthetic.simulate(seconds=2, seed=1)
+    video = synthetic.render(sim, tmp_path / "clip.mp4")
+    mid = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}).json()["id"]
+    assert client.patch(f"/api/matches/{mid}", json={"score": {"goals": [[10, 2]]}}).status_code == 422
+    m = client.patch(f"/api/matches/{mid}", json={"score": {"start": [1, 0], "goals": [[300, 1], [12.5, 0]]}}).json()
+    assert m["score"]["goals"][0] == [12.5, 0]
+    assert _score_args(m["score"]) == {"goals": [(12.5, 0), (300.0, 1)], "score_start": (1, 0)}
