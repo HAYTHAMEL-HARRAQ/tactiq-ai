@@ -13,6 +13,8 @@ const fmt = (v: number | string | null | undefined, unit = "", digits = 0) => {
   return typeof v === "number" ? `${v.toFixed(digits)}${unit}` : `${v}${unit}`;
 };
 
+const pct = (v: number | null | undefined) => (v == null ? "–" : String(Math.round(v)));
+
 export const MatchView = ({ id }: { id: number }) => {
   const [row, setRow] = useState<MatchRow | null>(null);
   const [data, setData] = useState<Analysis | null>(null);
@@ -45,7 +47,16 @@ export const MatchView = ({ id }: { id: number }) => {
   const tabs = TABS.filter((t) => t !== "Video" || row.kind === "video");
   return (
     <div>
-      <p className="muted" style={{ margin: 0 }}>{row.title} · {data.match.minutes.toFixed(1)} minutes analysed</p>
+      <div className="fixture">
+        <div className="team home"><span className="side">Light shirts</span>{names[0]}</div>
+        <div>
+          <div className="score">{pct(data.match.teams["0"].possession_pct)}<i>–</i>{pct(data.match.teams["1"].possession_pct)}</div>
+          <span className="score-cap">Possession %</span>
+        </div>
+        <div className="team away"><span className="side">Dark shirts</span>{names[1]}</div>
+        <div className="meta"><span>{row.title}</span><span>{data.match.minutes.toFixed(1)} minutes analysed</span></div>
+      </div>
+      <p className="eyebrow">The story of the match</p>
       <h2 className="headline">{data.report.headline}</h2>
       <Legend names={names} />
       <div className="tabs" role="tablist">
@@ -361,7 +372,7 @@ export const Events = ({ d, names }: P) => {
 export const ReplayTab = ({ d }: { d: Analysis }) => (
   <div className="card">
     <Replay frames={d.replay.frames} fps={d.replay.fps} nHome={d.replay.teams.home.players.length} />
-    <p className="muted">Tracked positions on the pitch, five times a second (the black dot is the ball). Each half is mirrored so the first team always attacks left to right.</p>
+    <p className="muted">Tracked positions on the pitch, five times a second (the white dot is the ball). Each half is mirrored so the first team always attacks left to right.</p>
   </div>
 );
 

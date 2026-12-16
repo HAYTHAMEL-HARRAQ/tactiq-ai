@@ -19,15 +19,34 @@ export const App = () => {
   const hash = useHash();
   const calib = hash.match(/^#\/match\/(\d+)\/calibrate/);
   const match = hash.match(/^#\/match\/(\d+)/);
+  const onMatches = !calib && !match;
   return (
-    <div className="app">
-      <header className="top">
-        <h1><a href="#/">TACTIQ AI</a></h1>
-        <span>football video in, tactical analysis out</span>
+    <>
+      <header className="masthead">
+        <div className="masthead-inner">
+          <a className="brand" href="#/" aria-label="TACTIQ AI home">
+            <span className="brand-mark" aria-hidden />
+            <span className="brand-word">TACTIQ</span>
+            <span className="brand-tag">AI</span>
+          </a>
+          <nav aria-label="Main">
+            <a href="#/" className={onMatches ? "active" : ""}>Matches</a>
+            {match && <a href={`#/match/${match[1]}`} className={!calib ? "active" : ""}>Analysis</a>}
+            {match && <a href={`#/match/${match[1]}/calibrate`} className={calib ? "active" : ""}>Calibration</a>}
+          </nav>
+        </div>
       </header>
-      <ServerStatus />
-      {calib ? <Calibrate id={Number(calib[1])} /> : match ? <MatchView id={Number(match[1])} /> : <Home />}
-    </div>
+      <main className="app">
+        <ServerStatus />
+        {calib ? <Calibrate id={Number(calib[1])} /> : match ? <MatchView id={Number(match[1])} /> : <Home />}
+      </main>
+      <footer className="foot">
+        <div className="foot-inner">
+          <span><strong>TACTIQ AI</strong> &nbsp;Football video in, tactical analysis out.</span>
+          <span>Positions in metres from your own pitch markings.</span>
+        </div>
+      </footer>
+    </>
   );
 };
 
@@ -36,6 +55,8 @@ const statusText = (m: MatchRow) => {
   if (m.status === "uploaded") return m.calibrated ? "ready to analyse" : "needs calibration";
   return m.status;
 };
+
+const statusClass = (m: MatchRow) => `status ${m.status === "done" ? "done" : m.status === "processing" ? "processing" : m.status === "failed" ? "failed" : ""}`;
 
 const Home = () => {
   const [rows, setRows] = useState<MatchRow[]>([]);
@@ -71,9 +92,16 @@ const Home = () => {
 
   return (
     <div className="stack">
+      <div className="view-head">
+        <div>
+          <p className="eyebrow">Match video analysis</p>
+          <h1>Football video in, tactical analysis out.</h1>
+          <p className="lede">Upload a match, mark a few pitch lines, and get possession, passing, shape, key events and a PDF report for both teams.</p>
+        </div>
+      </div>
       <div className="grid2">
         <form className="card stack" onSubmit={upload}>
-          <h2>Analyse a match video</h2>
+          <div className="card-head"><h2>Analyse a match video</h2><span>Upload</span></div>
           <input type="file" name="video" accept="video/*" required />
           <div className="row">
             <label className="field">Title<input type="text" name="title" placeholder="e.g. U19 vs Raja" /></label>
@@ -89,36 +117,36 @@ const Home = () => {
           <p className="muted">Teams are told apart by shirt colour: the lighter kit is the first team. A wide, fixed camera works best. After the upload you click a few pitch markings so positions can be measured in metres.</p>
           <div><button className="btn primary" disabled={busy}>{busy ? "Uploading…" : "Upload"}</button></div>
         </form>
-        <div className="card stack">
-          <h2>No video at hand?</h2>
+        <div className="card accent stack">
+          <div className="card-head"><h2>No video at hand?</h2><span>Demo</span></div>
           <p className="muted">The demo simulates a three-minute match with known passes and shapes and runs the same analysis on it. It takes a few seconds and needs no GPU.</p>
           <div><button className="btn" onClick={demo}>Run the demo match</button></div>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
       <div className="card">
-        <h2>Matches</h2>
-        {rows.length === 0 ? <p className="muted">Nothing here yet.</p> : (
-          <table>
+        <div className="card-head" style={{ marginBottom: 4 }}><h2>Matches</h2><span>{rows.length} {rows.length === 1 ? "match" : "matches"}</span></div>
+        {rows.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>Nothing here yet.</p> : (
+          <div className="table-scroll"><table>
             <thead><tr><th>Match</th><th>Status</th><th>Headline</th><th className="num">Possession</th><th /></tr></thead>
             <tbody>
               {rows.map((m) => (
                 <tr key={m.id}>
                   <td><a href={m.status === "uploaded" && !m.calibrated ? `#/match/${m.id}/calibrate` : `#/match/${m.id}`}>{m.title}</a><div className="muted">{m.teams[0]} v {m.teams[1]}</div></td>
                   <td>
-                    {statusText(m)}
+                    <span className={statusClass(m)}>{statusText(m)}</span>
                     {m.status === "processing" && <div className="progress"><div style={{ width: `${m.progress * 100}%` }} /></div>}
                     {m.status === "failed" && <div className="error muted">{m.error}</div>}
                   </td>
                   <td>{m.summary?.headline ?? ""}</td>
                   <td className="num">{m.summary ? m.summary.possession.map((p) => (p == null ? "–" : `${Math.round(p)}%`)).join(" / ") : ""}</td>
                   <td className="num">
-                    <button className="btn" disabled={m.status === "processing"} onClick={() => api.remove(m.id).then(() => setRows((r) => r.filter((x) => x.id !== m.id)))}>Delete</button>
+                    <button className="btn small" disabled={m.status === "processing"} onClick={() => api.remove(m.id).then(() => setRows((r) => r.filter((x) => x.id !== m.id)))}>Delete</button>
                   </td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
     </div>

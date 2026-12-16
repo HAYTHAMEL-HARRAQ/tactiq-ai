@@ -29,6 +29,9 @@ export const Pitch = ({ children, label }: { children?: ReactNode; label: string
   return (
     <svg viewBox={`-2 -2 ${L + 4} ${W + 4}`} role="img" aria-label={label} style={{ width: "100%", display: "block" }}>
       <rect x={-2} y={-2} width={L + 4} height={W + 4} fill="var(--pitch)" rx={1.5} />
+      {Array.from({ length: 6 }, (_, i) => (
+        <rect key={i} x={(i * 2 + 1) * (L / 12)} y={0} width={L / 12} height={W} fill="var(--pitch-stripe)" />
+      ))}
       <g fill="none" stroke="var(--pitch-line)" strokeWidth={0.35}>
         <rect x={0} y={0} width={L} height={W} />
         <line x1={L / 2} y1={0} x2={L / 2} y2={W} />
