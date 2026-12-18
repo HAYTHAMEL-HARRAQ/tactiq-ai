@@ -18,9 +18,9 @@ from .calibration import LENGTH, WIDTH
 
 TEAM_BGR = ((232, 155, 63), (51, 115, 238), (163, 163, 163))  # TEAM_COLOURS in tracking.py, as BGR
 BALL_BGR = (21, 204, 250)
-# the dashboard's dark look, as BGR: page, pitch, mown stripe, chalk, gold
-PANEL_BGR, PITCH_BGR, STRIPE_BGR = (12, 14, 10), (24, 36, 15), (28, 41, 18)
-CHALK_BGR, GOLD_BGR, INK_BGR = (150, 160, 152), (74, 207, 244), (236, 242, 238)
+# the dashboard's look, as BGR: navy page, real pitch green, mown stripe, white lines, ball-trail yellow
+PANEL_BGR, PITCH_BGR, STRIPE_BGR = (26, 15, 10), (50, 85, 27), (56, 95, 31)
+CHALK_BGR, GOLD_BGR, INK_BGR = (205, 212, 206), (21, 204, 250), (245, 237, 232)
 HEAT_BINS = (21, 14)  # 5 m cells on a 105 x 68 pitch
 
 

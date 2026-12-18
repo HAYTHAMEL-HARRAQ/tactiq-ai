@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { DetectPreview } from "./DetectPreview";
+import { Icon } from "./Icons";
 import { LiveView } from "./LiveView";
 import { ActionsPitch, AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
 import type { ActionTeam, Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
 
-const TABS = ["Match view", "Overview", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
+const TABS = ["Overview", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
 type Tab = (typeof TABS)[number];
 const KEYS: TeamKey[] = ["0", "1"];
 
@@ -19,7 +20,7 @@ const pct = (v: number | null | undefined) => (v == null ? "–" : String(Math.r
 export const MatchView = ({ id }: { id: number }) => {
   const [row, setRow] = useState<MatchRow | null>(null);
   const [data, setData] = useState<Analysis | null>(null);
-  const [tab, setTab] = useState<Tab>("Match view");
+  const [tab, setTab] = useState<Tab>("Overview");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,35 +46,62 @@ export const MatchView = ({ id }: { id: number }) => {
   if (row.status !== "done" || !data) return <Waiting row={row} />;
 
   const names: [string, string] = [data.teams["0"].name, data.teams["1"].name];
-  const tabs = TABS.filter((t) => (t !== "Video" || row.kind === "video") && (t !== "Match view" || (data.live?.frames.length ?? 0) > 0));
-  const shownTab: Tab = tabs.includes(tab) ? tab : "Overview";
+  const tabs = TABS.filter((t) => t !== "Video" || row.kind === "video");
+  const live = data.live && data.live.frames.length > 0 ? data.live : null;
+  const score = data.match.actions?.score;
+  const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
   return (
     <div>
-      <div className="fixture">
-        <div className="team home"><span className="side">Light shirts</span>{names[0]}</div>
+      <div className="view-head" style={{ marginBottom: 16 }}>
         <div>
-          <div className="score">{pct(data.match.teams["0"].possession_pct)}<i>–</i>{pct(data.match.teams["1"].possession_pct)}</div>
-          <span className="score-cap">Possession %</span>
+          <p className="crumbs"><a href="#/">Overview</a> / <a href="#/matches">Match Analysis</a> / {row.title}</p>
+          <h1>Match center</h1>
         </div>
-        <div className="team away"><span className="side">Dark shirts</span>{names[1]}</div>
-        <div className="meta"><span>{row.title}</span><span>{data.match.minutes.toFixed(1)} minutes analysed</span></div>
+        <div className="row">
+          <a className="btn" href={api.file(id, "report.pdf")}><Icon.report />PDF report</a>
+          {row.kind === "video" && <a className="btn" href={api.file(id, "match-view.mp4")} download>Download video</a>}
+        </div>
       </div>
-      <p className="eyebrow">The story of the match</p>
-      <h2 className="headline">{data.report.headline}</h2>
-      <Legend names={names} />
-      <div className="tabs" role="tablist">
-        {tabs.map((t) => <button key={t} role="tab" aria-selected={shownTab === t} onClick={() => setTab(t)}>{t}</button>)}
+      <div className="scoreboard">
+        <div className="team">
+          <span className="crest" style={{ background: "var(--team-0)" }}>{initials(names[0])}</span>
+          <span>{names[0]}<small>Light shirts</small></span>
+        </div>
+        <div className="score">
+          {score ? `${score.end[0]} – ${score.end[1]}` : `${pct(data.match.teams["0"].possession_pct)} – ${pct(data.match.teams["1"].possession_pct)}`}
+          <small>{score ? (score.goals_from === "given" ? "score you entered" : "score, goals detected from the ball") : "possession %"} · {data.match.minutes.toFixed(1)} min analysed</small>
+        </div>
+        <div className="team away">
+          <span>{names[1]}<small>Dark shirts</small></span>
+          <span className="crest" style={{ background: "var(--team-1)" }}>{initials(names[1])}</span>
+        </div>
       </div>
-      {shownTab === "Match view" && data.live && <LiveView live={data.live} names={names} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} />}
-      {shownTab === "Overview" && <Overview d={data} names={names} />}
-      {shownTab === "Positions" && <Positions d={data} names={names} />}
-      {shownTab === "Passing" && <Passing d={data} names={names} />}
-      {shownTab === "Actions" && <ActionsTab d={data} names={names} />}
-      {shownTab === "Halves" && <Halves d={data} names={names} />}
-      {shownTab === "Key events" && <Events d={data} names={names} />}
-      {shownTab === "Replay" && <ReplayTab d={data} />}
-      {shownTab === "Video" && <div className="card"><video src={api.file(id, "match-view.mp4")} controls /><p className="muted">The match with each player ringed in team colours and numbered, and the same moment on the 2D pitch underneath. <a href={api.file(id, "match-view.mp4")} download>Download this video</a> or <a href={api.file(id, "annotated.mp4")} download>the match video alone</a>.</p></div>}
-      {shownTab === "Report" && <Report d={data} id={id} names={names} />}
+      {live ? (
+        <LiveView live={live} names={names} match={data.match} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} />
+      ) : (
+        <div className="card row" style={{ justifyContent: "space-between" }}>
+          <p className="muted" style={{ margin: 0 }}>This match was analysed before the synced video and pitch view existed. Run it again to get it.</p>
+          <button className="btn primary" onClick={() => api.process(id).then(() => window.location.reload())}>Analyse again</button>
+        </div>
+      )}
+      <div className="tabs" role="tablist" aria-label="Deeper analysis">
+        {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
+      </div>
+      {tab === "Overview" && (
+        <>
+          <h2 className="headline">{data.report.headline}</h2>
+          <div style={{ marginBottom: 16 }}><Legend names={names} /></div>
+          <Overview d={data} names={names} />
+        </>
+      )}
+      {tab === "Positions" && <Positions d={data} names={names} />}
+      {tab === "Passing" && <Passing d={data} names={names} />}
+      {tab === "Actions" && <ActionsTab d={data} names={names} />}
+      {tab === "Halves" && <Halves d={data} names={names} />}
+      {tab === "Key events" && <Events d={data} names={names} />}
+      {tab === "Replay" && <ReplayTab d={data} />}
+      {tab === "Video" && <div className="card"><video src={api.file(id, "match-view.mp4")} controls /><p className="muted" style={{ marginTop: 10 }}>The match with each player ringed in team colours and numbered, and the same moment on the 2D pitch underneath. <a href={api.file(id, "match-view.mp4")} download>Download this video</a> or <a href={api.file(id, "annotated.mp4")} download>the match video alone</a>.</p></div>}
+      {tab === "Report" && <Report d={data} id={id} names={names} />}
     </div>
   );
 };

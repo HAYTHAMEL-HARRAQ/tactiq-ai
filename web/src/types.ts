@@ -21,6 +21,10 @@ export type MatchRow = {
     formations: [string | null, string | null];
     insights: number;
     events: number;
+    players_tracked?: number;
+    distance_km?: [number, number];
+    pass_accuracy?: [number | null, number | null];
+    processing_s?: number;
   } | null;
   created_at: string | null;
 };
@@ -102,8 +106,17 @@ export type Actions = {
   recoveries: Recovery[];
 };
 
+export type PlayerRun = {
+  track_id: number; team: number; seconds: number; distance_m: number; m_per_min: number;
+  hsr_m: number; sprint_m: number; sprints: number; top_speed_kmh: number;
+};
+
+export type Formation = { team: number; window: number; start_s: number; formation: string; players: number };
+
 export type Segment = {
   seconds: number; minutes: number;
+  physical?: PlayerRun[];
+  formations?: Formation[];
   teams: Record<TeamKey, TeamStats>;
   passes: Pass[];
   networks?: Record<TeamKey, Network>;

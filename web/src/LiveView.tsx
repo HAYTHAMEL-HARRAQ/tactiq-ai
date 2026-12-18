@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pitch } from "./charts";
-import type { Live, LiveEntry } from "./types";
+import { Icon } from "./Icons";
+import type { Live, LiveEntry, Segment } from "./types";
 
 type Dot = { k: number; x: number; y: number };
 
@@ -40,7 +41,6 @@ const soFar = (past: LiveEntry[], team: number, hullNow: number | null) => {
   ];
 };
 
-/** Players and ball at frame index `i` of the live data. */
 const decode = (row: (number | null)[] | undefined) => {
   const dots = new Map<number, Dot>();
   if (!row) return { ball: null as [number, number] | null, dots };
@@ -71,19 +71,41 @@ const at = (live: Live, pos: number) => {
   return { dots, ball };
 };
 
-/** Video on top, the same moment on a 2D pitch below, a timeline with the events and a log. */
-export const LiveView = ({ live, video, names }: { live: Live; video?: string; names: [string, string] }) => {
+const Versus = ({ label, a, b, sa, sb }: { label: string; a: string; b: string; sa?: number | null; sb?: number | null }) => {
+  const total = (sa ?? 0) + (sb ?? 0);
+  return (
+    <div className="versus">
+      <b>{a}</b>
+      <div>
+        {label}
+        {total > 0 && (
+          <div className="split">
+            <i style={{ width: `${((sa ?? 0) / total) * 100}%`, background: "var(--team-0)" }} />
+            <i style={{ width: `${((sb ?? 0) / total) * 100}%`, background: "var(--team-1)" }} />
+          </div>
+        )}
+      </div>
+      <b>{b}</b>
+    </div>
+  );
+};
+
+type Side = "Match" | "Player" | "Measures" | "Events";
+
+/** Match Analysis: the video, the same moment on a 2D pitch, a timeline, and the analysis panel. */
+export const LiveView = ({ live, video, names, match }: { live: Live; video?: string; names: [string, string]; match: Segment }) => {
   const ref = useRef<HTMLVideoElement>(null);
   const [t, setT] = useState(0); // seconds into the analysed clip
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [tilt, setTilt] = useState(true);
+  const [tilt, setTilt] = useState(false);
+  const [trails, setTrails] = useState(true);
   const [picked, setPicked] = useState<number | null>(null);
   const [group, setGroup] = useState("All events");
+  const [side, setSide] = useState<Side>("Match");
   const offset = (live.first_frame - 1) / live.video_fps; // where the analysed clip starts in the video
   const total = live.seconds;
 
-  // follow the video while it plays; without a video, run our own clock
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
@@ -115,52 +137,68 @@ export const LiveView = ({ live, video, names }: { live: Live; video?: string; n
       else v.pause();
     } else setPlaying((p) => !p);
   };
+  // one video frame back or forward (one saved moment when there is no video)
+  const step = (dir: number) => {
+    ref.current?.pause();
+    setPlaying(false);
+    seek(t + dir / (video ? live.video_fps : live.fps));
+  };
 
   const pos = t * live.fps;
   const { dots, ball } = at(live, pos);
+  const i0 = Math.floor(pos);
+
   const trail = useMemo(() => {
     const out: [number, number][] = [];
-    const i = Math.floor(pos);
-    for (let j = Math.max(0, i - Math.round(live.fps)); j <= i; j++) {
+    for (let j = Math.max(0, i0 - Math.round(live.fps)); j <= i0; j++) {
       const r = live.frames[j];
       if (r && r[0] != null && r[1] != null) out.push([r[0], r[1]]);
     }
     return out;
-  }, [pos, live]);
+  }, [i0, live]);
 
-  // distance and speed of the picked player, from the saved frames
+  // each player's path over the last three seconds
+  const paths = useMemo(() => {
+    const out = new Map<number, [number, number][]>();
+    if (!trails) return out;
+    for (let j = Math.max(0, i0 - Math.round(3 * live.fps)); j <= i0; j++) {
+      decode(live.frames[j]).dots.forEach((d, k) => {
+        const p = out.get(k) ?? [];
+        p.push([d.x, d.y]);
+        out.set(k, p);
+      });
+    }
+    return out;
+  }, [i0, live, trails]);
+
   const run = useMemo(() => {
     if (picked == null) return null;
     let dist = 0;
     let prev: Dot | undefined;
-    const upto = Math.floor(pos);
     const recent: { i: number; d: Dot }[] = [];
-    for (let i = 0; i <= upto && i < live.frames.length; i++) {
+    for (let i = 0; i <= i0 && i < live.frames.length; i++) {
       const d = decode(live.frames[i]).dots.get(picked);
       if (!d) { prev = undefined; continue; }
       if (prev) {
-        const step = Math.hypot(d.x - prev.x, d.y - prev.y);
-        if (step < 12 / live.fps) dist += step; // ignore jumps from a track switch (over 12 m/s)
+        const s = Math.hypot(d.x - prev.x, d.y - prev.y);
+        if (s < 12 / live.fps) dist += s; // a jump over 12 m/s is a track switch, not running
       }
       prev = d;
       recent.push({ i, d });
     }
-    const back = recent.filter((r) => r.i >= upto - live.fps);
-    let kmh: number | null = null;
+    const back = recent.filter((r) => r.i >= i0 - live.fps);
     const a = back[0];
     const b = back[back.length - 1];
-    if (a && b && b.i > a.i) {
-      kmh = (Math.hypot(b.d.x - a.d.x, b.d.y - a.d.y) / ((b.i - a.i) / live.fps)) * 3.6;
-    }
+    const kmh = a && b && b.i > a.i ? (Math.hypot(b.d.x - a.d.x, b.d.y - a.d.y) / ((b.i - a.i) / live.fps)) * 3.6 : null;
     return { dist, kmh };
-  }, [picked, pos, live]);
+  }, [picked, i0, live]);
 
   const past = live.log.filter((e) => e.t <= t);
   const kinds = GROUPS[group] ?? [];
   const inGroup = kinds.length ? past.filter((e) => kinds.includes(e.kind)) : past;
   const current: LiveEntry | undefined = inGroup[inGroup.length - 1];
-  const fresh = current && t - current.t < 3 ? current : undefined;
-  const shown = inGroup.slice(-8).reverse();
+  const lastAny = past[past.length - 1];
+  const fresh = lastAny && t - lastAny.t < 3 ? lastAny : undefined;
   const frameNow = live.first_frame + t * live.video_fps;
   const hullNow = (tm: number) => {
     let v: number | null = null;
@@ -170,125 +208,194 @@ export const LiveView = ({ live, video, names }: { live: Live; video?: string; n
     }
     return v;
   };
-  const table0 = soFar(past, 0, hullNow(0));
-  const table1 = soFar(past, 1, hullNow(1));
-  const team = picked != null ? live.tracks[picked]?.team : undefined;
+  const formationNow = (tm: number) => {
+    let f: string | null = null;
+    for (const w of match.formations ?? []) if (w.team === tm && w.start_s <= t) f = w.formation;
+    return f ?? match.teams[tm === 0 ? "0" : "1"].formation;
+  };
 
-  const big = run
-    ? { value: `${Math.round(run.dist)} m`, label: `Distance by #${live.tracks[picked ?? 0]?.id ?? ""} so far` }
+  const pickedTrack = picked != null ? live.tracks[picked] : undefined;
+  const pickedRun = pickedTrack ? match.physical?.find((p) => p.track_id === pickedTrack.id) : undefined;
+  const pickedPasses = pickedTrack ? match.passes.filter((p) => p.from_id === pickedTrack.id) : [];
+  const pickedGot = pickedTrack ? match.passes.filter((p) => p.to_id === pickedTrack.id && p.complete).length : 0;
+
+  const big = run && pickedTrack
+    ? { value: `${Math.round(run.dist)} m`, label: `#${pickedTrack.id} so far${run.kmh != null ? `, ${run.kmh.toFixed(1)} km/h now` : ""}` }
     : fresh?.length_m != null
       ? { value: `${fresh.length_m.toFixed(1)} m`, label: `${fresh.kind} length` }
-      : { value: String(dots.length), label: "Players on the pitch now" };
+      : null;
+
+  const T0 = match.teams["0"];
+  const T1 = match.teams["1"];
+  const inView = (tm: number) => dots.filter((d) => live.tracks[d.k]?.team === tm).length;
 
   return (
-    <div className="stack">
-      {video && (
+    <div className="analysis">
+      <div className="stack">
+        {video && (
+          <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+            <div className="live-head"><span><span className="dot" />Match video · tracking</span><span className="mono">{clock(t)} / {clock(total)}</span></div>
+            <video ref={ref} src={video} playsInline muted onClick={toggle}
+              onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+              onSeeked={(e) => setT(e.currentTarget.currentTime - offset)}
+              onTimeUpdate={(e) => { if (!playing) setT(e.currentTarget.currentTime - offset); }} />
+          </div>
+        )}
+
         <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-          <div className="live-head"><span>Tracking · match video</span><span>{clock(t)} / {clock(total)}</span></div>
-          <video ref={ref} src={video} playsInline muted onClick={toggle}
-            onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-            onSeeked={(e) => setT(e.currentTarget.currentTime - offset)}
-            onTimeUpdate={(e) => { if (!playing) setT(e.currentTarget.currentTime - offset); }} />
-        </div>
-      )}
-
-      <div className="card live-pitch" style={{ padding: 0, overflow: "hidden" }}>
-        <div className="live-head">
-          <span>2D pitch · same moment</span>
-          <span>
-            <button className="btn small" onClick={() => setTilt((v) => !v)}>{tilt ? "Flat" : "Tilted"}</button>
-          </span>
-        </div>
-        <div className="live-stage">
-          <div className={tilt ? "tilted" : ""}>
-            <Pitch label="Players and ball at this moment">
-              {trail.length > 1 && (
-                <polyline points={trail.map((p) => p.join(",")).join(" ")} fill="none" stroke="var(--goal)" strokeWidth={0.45} strokeLinecap="round" opacity={0.85} />
-              )}
-              {dots.map((d) => {
-                const tr = live.tracks[d.k] ?? { id: d.k, team: -1 };
-                const sel = picked === d.k;
-                return (
-                  <g key={d.k} onClick={() => setPicked(sel ? null : d.k)} style={{ cursor: "pointer" }}>
-                    <circle cx={d.x} cy={d.y} r={4} fill="transparent" />
-                    <circle cx={d.x} cy={d.y} r={sel ? 1.8 : 1.35} fill={colour(tr.team)} stroke={sel ? "var(--goal)" : "var(--pitch)"} strokeWidth={sel ? 0.5 : 0.35} />
-                    <text x={d.x + 1.7} y={d.y - 1.3} fontSize={2.1} fill="var(--text-primary)" style={{ fontFamily: "var(--f-mono)" }}>{tr.id}</text>
-                    {sel && (
-                      <g>
-                        <rect x={d.x - 6} y={d.y - 8.2} width={12} height={4} rx={0.6} fill="var(--bg)" stroke="var(--goal)" strokeWidth={0.3} />
-                        <text x={d.x} y={d.y - 5.4} fontSize={2.3} textAnchor="middle" fill="var(--text-primary)">Track #{tr.id}</text>
-                      </g>
-                    )}
-                  </g>
-                );
-              })}
-              {ball && <circle cx={ball[0]} cy={ball[1]} r={0.85} fill="var(--text-primary)" stroke="var(--bg)" strokeWidth={0.3} />}
-            </Pitch>
+          <div className="live-head">
+            <span><span className="dot" />Tactical pitch · 2D tracking, in sync</span>
+            <span className="row" style={{ gap: 6 }}>
+              <button className="btn small" onClick={() => setTrails((v) => !v)} aria-pressed={trails}>{trails ? "Hide trails" : "Show trails"}</button>
+              <button className="btn small" onClick={() => setTilt((v) => !v)} aria-pressed={tilt}>{tilt ? "Top-down" : "Tilted"}</button>
+            </span>
           </div>
-          <div className="live-stat">
-            <b>{big.value}</b>
-            <span>{big.label}</span>
-            {run?.kmh != null && <span>{run.kmh.toFixed(1)} km/h now</span>}
-          </div>
-        </div>
-
-        <div className="live-timeline">
-          <div className="row" style={{ gap: 10, flexWrap: "nowrap" }}>
-            <button className="btn small" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? "Pause" : "Play"}</button>
-            <b className="live-clock">{clock(t)}</b>
-            <div className="live-track" onClick={(e) => {
-              const box = e.currentTarget.getBoundingClientRect();
-              seek(((e.clientX - box.left) / box.width) * total);
-            }}>
-              <div className="live-progress" style={{ width: `${(t / Math.max(total, 0.1)) * 100}%` }} />
-              {live.log.map((e, j) => (
-                <i key={j} title={`${e.clock} ${e.kind}: ${e.text}`} style={{ left: `${(e.t / Math.max(total, 0.1)) * 100}%`, background: colour(e.team ?? -1) }} />
-              ))}
+          <div className="live-stage">
+            <div className={tilt ? "tilted" : ""}>
+              <Pitch label="Players and ball at this moment">
+                {[...paths.entries()].map(([k, p]) => p.length > 1 && (
+                  <polyline key={`p${k}`} points={p.map((q) => q.join(",")).join(" ")} fill="none" stroke={colour(live.tracks[k]?.team ?? -1)} strokeWidth={0.35} strokeOpacity={0.45} strokeLinecap="round" />
+                ))}
+                {trail.length > 1 && (
+                  <polyline points={trail.map((p) => p.join(",")).join(" ")} fill="none" stroke="var(--gold)" strokeWidth={0.45} strokeLinecap="round" opacity={0.9} />
+                )}
+                {dots.map((d) => {
+                  const tr = live.tracks[d.k] ?? { id: d.k, team: -1 };
+                  const sel = picked === d.k;
+                  return (
+                    <g key={d.k} onClick={() => { setPicked(sel ? null : d.k); setSide("Player"); }} style={{ cursor: "pointer" }}>
+                      <circle cx={d.x} cy={d.y} r={4} fill="transparent" />
+                      <circle cx={d.x} cy={d.y} r={sel ? 1.9 : 1.45} fill={colour(tr.team)} stroke={sel ? "#fff" : "rgba(0,0,0,0.55)"} strokeWidth={sel ? 0.5 : 0.3} />
+                      <text x={d.x} y={d.y + 0.75} fontSize={1.6} textAnchor="middle" fill="#fff" style={{ fontWeight: 700, pointerEvents: "none" }}>{tr.id}</text>
+                    </g>
+                  );
+                })}
+                {ball && <circle cx={ball[0]} cy={ball[1]} r={0.85} fill="#fff" stroke="#000" strokeWidth={0.25} />}
+              </Pitch>
             </div>
-            <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Speed">
-              {[0.5, 1, 2, 4].map((s) => <option key={s} value={s}>{s}x</option>)}
-            </select>
+            <div className="formation-tags">
+              <span style={{ color: "var(--home)" }}>{names[0]} · {formationNow(0) ?? "shape unclear"}</span>
+              <span style={{ color: "var(--away)" }}>{formationNow(1) ?? "shape unclear"} · {names[1]}</span>
+            </div>
+            {big && (
+              <div className="live-stat">
+                <b>{big.value}</b>
+                <span>{big.label}</span>
+              </div>
+            )}
           </div>
-          <p className="muted" style={{ margin: "8px 0 0" }}>
-            {live.tracks.length} tracks · {live.log.length} events · {live.frames.length} moments, {live.fps} a second.
-            {" "}Click a player to follow their distance and speed.
-          </p>
+          <div className="live-timeline">
+            <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
+              <button className="btn icon" onClick={() => step(-1)} aria-label="One frame back" title="One frame back"><Icon.back /></button>
+              <button className="btn icon" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? <Icon.pause /> : <Icon.play />}</button>
+              <button className="btn icon" onClick={() => step(1)} aria-label="One frame forward" title="One frame forward"><Icon.next /></button>
+              <b className="live-clock">{clock(t)}</b>
+              <div className="live-track" onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect();
+                seek(((e.clientX - box.left) / box.width) * total);
+              }}>
+                <div className="live-progress" style={{ width: `${(t / Math.max(total, 0.1)) * 100}%` }} />
+                {live.log.filter((e) => !["High-intensity run", "Possession", "After the loss"].includes(e.kind)).map((e, j) => (
+                  <i key={j} title={`${e.clock} ${e.kind}: ${e.text}`} style={{ left: `${(e.t / Math.max(total, 0.1)) * 100}%`, background: colour(e.team ?? -1) }} />
+                ))}
+              </div>
+              <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Speed">
+                {[0.25, 0.5, 1, 2, 4].map((s) => <option key={s} value={s}>{s}x</option>)}
+              </select>
+            </div>
+            <p className="muted" style={{ margin: "8px 0 0" }}>
+              {live.tracks.length} tracks · {live.log.length} events · {live.fps} positions a second. Click a player for their numbers.
+            </p>
+          </div>
         </div>
       </div>
 
-      <div className="grid2">
-        <div className="card">
-          <div className="card-head">
-            <h2>Event log</h2>
-            <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Which events">
-              {Object.keys(GROUPS).map((g) => <option key={g}>{g}</option>)}
-            </select>
-          </div>
-          <p className="muted" style={{ margin: "8px 0 0" }}>{inGroup.length} so far, of {kinds.length ? live.log.filter((e) => kinds.includes(e.kind)).length : live.log.length}.</p>
-          {shown.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>Nothing yet. Press Play.</p> : shown.map((e, j) => (
-            <div key={`${e.frame}-${j}`} className={`event ${e === current ? "active" : ""}`} onClick={() => seek(e.t - 1)} style={{ cursor: "pointer" }}>
-              <span>{e.clock}</span>
-              <span><span className="swatch" style={{ background: colour(e.team ?? -1) }} /><b>{e.kind}</b> · {e.team === 0 || e.team === 1 ? names[e.team] : ""} {e.text}</span>
-            </div>
+      <aside className="card panel-sticky">
+        <div className="seg" role="tablist" aria-label="Analysis panel">
+          {(["Match", "Player", "Measures", "Events"] as Side[]).map((s) => (
+            <button key={s} role="tab" aria-selected={side === s} onClick={() => setSide(s)}>{s}</button>
           ))}
         </div>
-        <div className="card">
-          <div className="card-head"><h2>The nine measures so far</h2><span>{clock(t)}</span></div>
-          <table style={{ marginTop: 8 }}>
-            <thead><tr><th>Measure</th><th className="num"><span className="swatch" style={{ background: colour(0) }} />{names[0]}</th><th className="num"><span className="swatch" style={{ background: colour(1) }} />{names[1]}</th></tr></thead>
+
+        {side === "Match" && (
+          <>
+            <div className="kpis">
+              <div className="kpi"><span>Possession</span><b>{fmt(T0.possession_pct)}% <span style={{ color: "var(--faint)", fontWeight: 500 }}>/</span> {fmt(T1.possession_pct)}%</b><small>whole clip</small></div>
+              <div className="kpi"><span>Players on the pitch</span><b>{dots.length}</b><small>{inView(0)} v {inView(1)} in view now</small></div>
+              <div className="kpi"><span>Distance covered</span><b>{fmt((T0.distance_m + T1.distance_m) / 1000, 1, " km")}</b><small>both teams</small></div>
+              <div className="kpi"><span>Players tracked</span><b>{live.tracks.length}</b><small>over the clip</small></div>
+            </div>
+            <Versus label="Possession" a={`${fmt(T0.possession_pct)}%`} b={`${fmt(T1.possession_pct)}%`} sa={T0.possession_pct} sb={T1.possession_pct} />
+            <Versus label="Pass accuracy" a={`${fmt(T0.passing?.completion_pct)}%`} b={`${fmt(T1.passing?.completion_pct)}%`} sa={T0.passing?.completion_pct} sb={T1.passing?.completion_pct} />
+            <Versus label="Passes completed" a={String(T0.passing?.completed ?? "–")} b={String(T1.passing?.completed ?? "–")} sa={T0.passing?.completed} sb={T1.passing?.completed} />
+            <Versus label="Distance (km)" a={fmt(T0.distance_m / 1000, 1)} b={fmt(T1.distance_m / 1000, 1)} sa={T0.distance_m} sb={T1.distance_m} />
+            <Versus label="Sprints" a={String(T0.sprints)} b={String(T1.sprints)} sa={T0.sprints} sb={T1.sprints} />
+            <Versus label="Top speed (km/h)" a={fmt(T0.top_speed_kmh, 1)} b={fmt(T1.top_speed_kmh, 1)} />
+            <Versus label="Formation now" a={formationNow(0) ?? "–"} b={formationNow(1) ?? "–"} />
+            <Versus label="Space now (m²)" a={fmt(hullNow(0))} b={fmt(hullNow(1))} sa={hullNow(0)} sb={hullNow(1)} />
+          </>
+        )}
+
+        {side === "Player" && (
+          pickedTrack ? (
+            <>
+              <div className="card-head">
+                <h2><span className="swatch" style={{ background: colour(pickedTrack.team) }} />Track #{pickedTrack.id}</h2>
+                <button className="btn small" onClick={() => setPicked(null)}>Clear</button>
+              </div>
+              <p className="muted">{pickedTrack.team === 0 || pickedTrack.team === 1 ? names[pickedTrack.team] : "No team (referee or unsure)"}{pickedRun ? ` · ${(pickedRun.seconds / 60).toFixed(1)} min tracked` : ""}</p>
+              <div className="kpis">
+                <div className="kpi"><span>Distance so far</span><b>{fmt(run?.dist, 0, " m")}</b><small>up to {clock(t)}</small></div>
+                <div className="kpi"><span>Speed now</span><b>{fmt(run?.kmh, 1)}</b><small>km/h</small></div>
+                <div className="kpi"><span>Distance, whole clip</span><b>{fmt(pickedRun?.distance_m, 0, " m")}</b><small>{fmt(pickedRun?.m_per_min, 0)} m a minute</small></div>
+                <div className="kpi"><span>Top speed</span><b>{fmt(pickedRun?.top_speed_kmh, 1)}</b><small>km/h</small></div>
+              </div>
+              <Versus label="Sprints · high-speed m" a={String(pickedRun?.sprints ?? "–")} b={fmt(pickedRun?.hsr_m, 0)} />
+              <Versus label="Passes made · completed" a={String(pickedPasses.length)} b={String(pickedPasses.filter((p) => p.complete).length)} />
+              <Versus label="Passes received" a={String(pickedGot)} b="" />
+              <p className="muted" style={{ marginTop: 10 }}>A track is one player as the tracker followed them; a player who leaves the picture may come back as a new track.</p>
+            </>
+          ) : (
+            <div className="empty-note">Click a player on the pitch to see their distance, speed, sprints and passes.</div>
+          )
+        )}
+
+        {side === "Measures" && (
+          <table>
+            <thead><tr><th>Up to {clock(t)}</th><th className="num"><span className="swatch" style={{ background: colour(0) }} />{names[0]}</th><th className="num"><span className="swatch" style={{ background: colour(1) }} />{names[1]}</th></tr></thead>
             <tbody>
-              {table0.map((row, j) => (
-                <tr key={row.name}>
-                  <td>{row.name}<div className="muted" style={{ fontSize: 12 }}>{row.note === table1[j]?.note ? row.note : `${row.note} · ${table1[j]?.note ?? ""}`}</div></td>
-                  <td className="num">{row.value}</td>
-                  <td className="num">{table1[j]?.value}</td>
-                </tr>
-              ))}
-              {picked != null && run && <tr><td>Track #{live.tracks[picked]?.id} ({team === 0 || team === 1 ? names[team] : "no team"})</td><td className="num" colSpan={2}>{Math.round(run.dist)} m{run.kmh != null ? `, ${run.kmh.toFixed(1)} km/h` : ""}</td></tr>}
+              {(() => {
+                const a = soFar(past, 0, hullNow(0));
+                const b = soFar(past, 1, hullNow(1));
+                return a.map((r, j) => (
+                  <tr key={r.name}>
+                    <td>{r.name}<div className="muted" style={{ fontSize: 12 }}>{r.note === b[j]?.note ? r.note : `${r.note} · ${b[j]?.note ?? ""}`}</div></td>
+                    <td className="num">{r.value}</td>
+                    <td className="num">{b[j]?.value}</td>
+                  </tr>
+                ));
+              })()}
             </tbody>
           </table>
-        </div>
-      </div>
+        )}
+
+        {side === "Events" && (
+          <>
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+              <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Which events">
+                {Object.keys(GROUPS).map((g) => <option key={g}>{g}</option>)}
+              </select>
+              <span className="muted">{inGroup.length} so far</span>
+            </div>
+            {inGroup.length === 0 ? <div className="empty-note">Nothing yet. Press play.</div> : inGroup.slice(-14).reverse().map((e, j) => (
+              <div key={`${e.frame}-${j}`} className={`event ${e === current ? "active" : ""}`} onClick={() => seek(e.t - 1)} style={{ cursor: "pointer" }}>
+                <span>{e.clock}</span>
+                <span><span className="swatch" style={{ background: colour(e.team ?? -1) }} /><b>{e.kind}</b> · {e.text}</span>
+              </div>
+            ))}
+          </>
+        )}
+      </aside>
     </div>
   );
 };

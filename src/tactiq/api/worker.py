@@ -125,6 +125,9 @@ def summary_of(result: dict) -> dict:
         "formations": [teams[t].get("formation") for t in ("0", "1")],
         "insights": len(result.get("insights", [])),
         "events": len(result.get("events", [])),
+        "players_tracked": len((result.get("live") or {}).get("tracks", [])) or len(result["match"].get("physical", [])),
+        "distance_km": [round((teams[t].get("distance_m") or 0) / 1000, 1) for t in ("0", "1")],
+        "pass_accuracy": [(teams[t].get("passing") or {}).get("completion_pct") for t in ("0", "1")],
     }
 
 
@@ -144,6 +147,7 @@ def process(match_id: int) -> None:
         score = m.score or {}
 
     last = [0.0]
+    started = time.monotonic()
 
     def progress(stage: str, frac: float) -> None:
         t = time.monotonic()
@@ -198,7 +202,8 @@ def process(match_id: int) -> None:
                 **_score_args(score),
                 progress=progress,
             )
-        db.update(match_id, status="done", stage="done", progress=1.0, summary=summary_of(result), error=None)
+        summary = {**summary_of(result), "processing_s": round(time.monotonic() - started, 1)}
+        db.update(match_id, status="done", stage="done", progress=1.0, summary=summary, error=None)
     except Exception as e:  # the match is marked failed; the worker carries on
         log.error("match %s failed: %s", match_id, traceback.format_exc())
         db.update(match_id, status="failed", error=f"{type(e).__name__}: {e}"[:2000])
