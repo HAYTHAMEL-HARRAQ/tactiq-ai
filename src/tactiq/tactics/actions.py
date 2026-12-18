@@ -877,6 +877,8 @@ def analyse(
         "possessions": [
             {
                 "t": t(p.start),
+                "frame": int(p.start),
+                "end_frame": int(p.end),
                 "team": p.team,
                 "seconds": round((p.end - p.start + 1) / fps, 1),
                 "players": len(p.players),
@@ -893,6 +895,7 @@ def analyse(
             for p in poss
         ],
         "high_intensity_runs": runs,
+        "hull_series": [[int(r.frame), int(r.team), round(float(r.area_m2))] for r in hulls.itertuples(index=False)],
         "teams": teams,
         **lists,
         "_owner": owner,

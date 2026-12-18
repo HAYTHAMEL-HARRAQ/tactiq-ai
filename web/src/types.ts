@@ -143,7 +143,21 @@ export type Analysis = {
   };
 };
 
-export type LiveEntry = { frame: number; t: number; clock: string; team: number | null; kind: string; text: string; length_m?: number | null };
+export type LiveEntry = {
+  frame: number;
+  t: number;
+  clock: string;
+  team: number | null;
+  kind: string;
+  text: string;
+  length_m?: number | null;
+  overtaken?: number;
+  distance_m?: number;
+  team_m?: number;
+  players?: number;
+  dangerous?: boolean;
+  advantageous?: boolean;
+};
 
 /** The synced match view: positions as the camera sees them, a few times a second. */
 export type Live = {
@@ -156,4 +170,6 @@ export type Live = {
   /** [ball x, ball y, then (track index, x, y) for each player in view] */
   frames: (number | null)[][];
   log: LiveEntry[];
+  /** [frame, team, convex hull area of the outfield players in m²], twice a second */
+  hull?: [number, number, number][];
 };

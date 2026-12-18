@@ -133,3 +133,24 @@ def test_pitch_panel_is_as_wide_as_the_video():
     assert panel.shape[1] == 1280 and 300 < panel.shape[0] < 720
     empty = pitch_panel(1280, np.empty((0, 2)), np.empty(0, int))
     assert empty.shape == panel.shape
+
+
+def test_live_log_carries_the_nine_measures(tmp_path):
+    from tactiq.analysis import match
+
+    sim = synthetic.simulate(seconds=120, seed=6)
+    synthetic.as_tracking_folder(sim, tmp_path / "run")
+    r = match.analyse(tmp_path / "run", writer="rules")
+    live, acts = r["live"], r["match"]["actions"]
+    kinds = {e["kind"] for e in live["log"]}
+    assert {"Possession", "Recovery", "High-intensity run", "After the loss"} <= kinds
+    # the log adds up to the match totals
+    for tm in (0, 1):
+        mine = [e for e in live["log"] if e["team"] == tm]
+        team = acts["teams"][str(tm)]
+        assert sum(e["kind"] == "Possession" for e in mine) == team["players_per_possession"]["possessions"]
+        assert sum(e["kind"] == "High-intensity run" for e in mine) == team["high_intensity"]["count"]
+        assert sum(e.get("overtaken", 0) for e in mine if e["kind"] == "Pass") == team["rivals_overtaken"]["total"]
+        assert sum(e["kind"] == "Drive past the line" for e in mine) == team["drives_past_line"]["count"]
+        assert sum(bool(e.get("dangerous")) for e in mine if e["kind"] == "Possession") == team["dangerous_possessions"]["count"]
+    assert live["hull"] and all(len(h) == 3 for h in live["hull"])

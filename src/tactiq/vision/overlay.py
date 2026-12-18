@@ -401,6 +401,7 @@ def live_json(
     passes: list[dict] | None = None,
     events: list[dict] | None = None,
     out_fps: float | None = None,
+    actions: dict | None = None,
 ) -> dict:
     """The synced match view: positions as the camera sees them (not mirrored by half), a few
     times a second, with the event log on the same clock.
@@ -440,30 +441,70 @@ def live_json(
         s = (frame - lo) / fps
         return f"{int(s // 60)}:{int(s % 60):02d}"
 
+    a = actions or {}
+    overtook = {int(o["frame"]): o for o in a.get("overtaking_passes", [])}
     log = []
+
+    def add(f, team, kind, text, **extra):
+        f = int(f)
+        log.append({"frame": f, "t": round((f - lo) / fps, 2), "clock": clock(f), "team": team, "kind": kind, "text": text, **extra})
+
     for ps in passes or []:
         f = int(ps["frame"])
         length = ps.get("length_m")
         far = f", {length:.0f} m" if isinstance(length, (int, float)) else ""
         if ps.get("complete"):
             text = f"#{ps['from_id']} to #{ps['to_id']}{far}" + (", forward" if ps.get("progressive") else "")
+            o = overtook.get(f)
+            if o:
+                near = o.get("nearest_opponent_m")
+                text += f", {o['overtaken']} opponent{'s' if o['overtaken'] != 1 else ''} overtaken"
+                text += f", nearest {near:.0f} m away" if isinstance(near, (int, float)) else ""
             kind = "Pass"
         else:
             text = f"#{ps['from_id']}, lost{far}"
             kind = "Pass lost"
+        o = overtook.get(f) if ps.get("complete") else None
         log.append({"frame": f, "t": round((f - lo) / fps, 2), "clock": clock(f), "team": int(ps["team"]),
-                    "kind": kind, "text": text, "length_m": length})
+                    "kind": kind, "text": text, "length_m": length, "overtaken": o["overtaken"] if o else 0})
     labels = {
         "interception": "Interception", "regain": "Regain", "high_regain": "High regain", "counter": "Counter",
         "box_entry": "Box entry", "long_possession": "Long spell", "shot": "Shot", "goal": "Goal",
     }  # fmt: skip
+    for sh in a.get("shots", []):
+        what = "unblocked, on goal" if sh.get("on_goal_unblocked") else sh.get("outcome", "")
+        add(sh["frame"], int(sh["team"]), "Goal" if sh.get("outcome") == "goal" else "Shot", f"#{sh['track_id']}, {what}")
+    for d in a.get("drives", []):
+        add(d["frame"], int(d["team"]), "Drive past the line",
+            f"#{d['track_id']} passes {d['opponents_passed']} opponents ({d['defenders_passed']} defender"
+            f"{'s' if d['defenders_passed'] != 1 else ''}), {d['avg_speed_kmh']:.0f} km/h on average, peak {d['peak_speed_kmh']:.0f}")
+    for h in a.get("high_impact", []):
+        add(h["frame"], int(h["team"]), "High-impact action",
+            f"#{h['track_id']} carries {h['carry_m']:.0f} m in {h['carry_s']:.0f} s, then a shot ({h['shot_outcome']})")
+    for r in a.get("recoveries", []):
+        add(r["frame"], int(r["team"]), "Recovery",
+            f"#{r['track_id']}: {r['opponents_ahead']} opponents ahead, {r['team_mates_ahead']} team-mates"
+            + (", advantageous" if r.get("advantageous") else ""), advantageous=bool(r.get("advantageous")))
+    for run in a.get("high_intensity_runs", []):
+        add(run["frame"], int(run["team"]), "High-intensity run",
+            f"#{run['track_id']} runs {run['distance_m']:.0f} m, top {run['top_speed_kmh']:.0f} km/h", distance_m=run["distance_m"])
+    after = int(round(5 * fps))
+    for x in a.get("losses", []):
+        add(int(x["frame"]) + after, int(x["team"]), "After the loss", f"{x['team_m']:.0f} m run by the team in 5 s", team_m=x["team_m"])
+    for p in a.get("possessions", []):
+        if p.get("end_frame") is None:
+            continue
+        add(p["end_frame"], int(p["team"]), "Possession", f"{p['players']} player{'s' if p['players'] != 1 else ''}, "
+            f"ended {p['end_reason']}" + (", dangerous" if p.get("dangerous") else ""), players=p["players"], dangerous=bool(p.get("dangerous")))
+    covered = PASS_EVENTS | {"regain", "high_regain"}  # these come in above as recoveries
     for e in events or []:
-        if e.get("type") in PASS_EVENTS or e.get("frame") is None:
+        if e.get("type") in covered or e.get("frame") is None:
             continue
         f = int(e["frame"])
         log.append({"frame": f, "t": round((f - lo) / fps, 2), "clock": clock(f), "team": e.get("team"),
                     "kind": labels.get(e["type"], str(e["type"]).replace("_", " ").capitalize()), "text": e.get("text", "")})
     log.sort(key=lambda r: r["frame"])
+    hull = [r for r in a.get("hull_series", []) if lo <= r[0] <= hi]
     return {
         "video_fps": round(float(fps), 3),
         "first_frame": lo,
@@ -473,4 +514,5 @@ def live_json(
         "tracks": tracks,
         "frames": frames,
         "log": log,
+        "hull": hull,
     }

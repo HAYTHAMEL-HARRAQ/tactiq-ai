@@ -7,6 +7,39 @@ type Dot = { k: number; x: number; y: number };
 const clock = (s: number) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, "0")}`;
 const colour = (team: number) => (team === 0 || team === 1 ? `var(--team-${team})` : "var(--text-secondary)");
 
+const GROUPS: Record<string, string[]> = {
+  "All events": [],
+  Passes: ["Pass", "Pass lost", "Interception"],
+  Possessions: ["Possession", "Recovery", "After the loss", "Long spell", "Counter"],
+  "Runs and drives": ["High-intensity run", "Drive past the line", "High-impact action"],
+  "Shots and the box": ["Shot", "Goal", "Box entry", "High-impact action"],
+};
+
+const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+const fmt = (v: number | null | undefined, digits = 0, unit = "") => (v == null ? "–" : `${v.toFixed(digits)}${unit}`);
+
+/** The nine measures for one team, counting only what happened up to now. */
+const soFar = (past: LiveEntry[], team: number, hullNow: number | null) => {
+  const mine = past.filter((e) => e.team === team);
+  const of = (kind: string) => mine.filter((e) => e.kind === kind);
+  const poss = of("Possession");
+  const runs = of("High-intensity run");
+  const runM = runs.reduce((a, e) => a + (e.distance_m ?? 0), 0);
+  const losses = of("After the loss");
+  const rec = of("Recovery");
+  return [
+    { name: "Players per possession", value: fmt(mean(poss.map((e) => e.players ?? 0)), 1), note: `${poss.length} possessions` },
+    { name: "Dangerous possessions", value: String(poss.filter((e) => e.dangerous).length), note: "end in an unblocked shot on goal" },
+    { name: "Convex hull area now", value: fmt(hullNow, 0, " m²"), note: "outfield players" },
+    { name: "High-intensity actions", value: String(runs.length), note: `${runM.toFixed(0)} m, ${fmt(runs.length ? runM / runs.length : null, 0, " m")} each` },
+    { name: "Rivals overtaken by pass", value: String(of("Pass").reduce((a, e) => a + (e.overtaken ?? 0), 0)), note: "forward, completed passes" },
+    { name: "Drives past the line", value: String(of("Drive past the line").length), note: "2+ opponents, 1+ defender" },
+    { name: "High-impact actions", value: String(of("High-impact action").length), note: "drive then a shot within 10 s" },
+    { name: "Distance after losing it", value: fmt(mean(losses.map((e) => e.team_m ?? 0)), 0, " m"), note: `team, 5 s, ${losses.length} losses` },
+    { name: "Recoveries, advantageous", value: `${rec.filter((e) => e.advantageous).length} / ${rec.length}`, note: "no more opponents ahead than team-mates" },
+  ];
+};
+
 /** Players and ball at frame index `i` of the live data. */
 const decode = (row: (number | null)[] | undefined) => {
   const dots = new Map<number, Dot>();
@@ -46,6 +79,7 @@ export const LiveView = ({ live, video, names }: { live: Live; video?: string; n
   const [speed, setSpeed] = useState(1);
   const [tilt, setTilt] = useState(true);
   const [picked, setPicked] = useState<number | null>(null);
+  const [group, setGroup] = useState("All events");
   const offset = (live.first_frame - 1) / live.video_fps; // where the analysed clip starts in the video
   const total = live.seconds;
 
@@ -122,9 +156,22 @@ export const LiveView = ({ live, video, names }: { live: Live; video?: string; n
   }, [picked, pos, live]);
 
   const past = live.log.filter((e) => e.t <= t);
-  const current: LiveEntry | undefined = past[past.length - 1];
+  const kinds = GROUPS[group] ?? [];
+  const inGroup = kinds.length ? past.filter((e) => kinds.includes(e.kind)) : past;
+  const current: LiveEntry | undefined = inGroup[inGroup.length - 1];
   const fresh = current && t - current.t < 3 ? current : undefined;
-  const shown = past.slice(-6).reverse();
+  const shown = inGroup.slice(-8).reverse();
+  const frameNow = live.first_frame + t * live.video_fps;
+  const hullNow = (tm: number) => {
+    let v: number | null = null;
+    for (const [f, k, a] of live.hull ?? []) {
+      if (f > frameNow) break;
+      if (k === tm) v = a;
+    }
+    return v;
+  };
+  const table0 = soFar(past, 0, hullNow(0));
+  const table1 = soFar(past, 1, hullNow(1));
   const team = picked != null ? live.tracks[picked]?.team : undefined;
 
   const big = run
@@ -211,7 +258,13 @@ export const LiveView = ({ live, video, names }: { live: Live; video?: string; n
 
       <div className="grid2">
         <div className="card">
-          <div className="card-head"><h2>Event log</h2><span>{past.length} / {live.log.length}</span></div>
+          <div className="card-head">
+            <h2>Event log</h2>
+            <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Which events">
+              {Object.keys(GROUPS).map((g) => <option key={g}>{g}</option>)}
+            </select>
+          </div>
+          <p className="muted" style={{ margin: "8px 0 0" }}>{inGroup.length} so far, of {kinds.length ? live.log.filter((e) => kinds.includes(e.kind)).length : live.log.length}.</p>
           {shown.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>Nothing yet. Press Play.</p> : shown.map((e, j) => (
             <div key={`${e.frame}-${j}`} className={`event ${e === current ? "active" : ""}`} onClick={() => seek(e.t - 1)} style={{ cursor: "pointer" }}>
               <span>{e.clock}</span>
@@ -220,15 +273,18 @@ export const LiveView = ({ live, video, names }: { live: Live; video?: string; n
           ))}
         </div>
         <div className="card">
-          <div className="card-head"><h2>Now</h2><span>{clock(t)}</span></div>
+          <div className="card-head"><h2>The nine measures so far</h2><span>{clock(t)}</span></div>
           <table style={{ marginTop: 8 }}>
+            <thead><tr><th>Measure</th><th className="num"><span className="swatch" style={{ background: colour(0) }} />{names[0]}</th><th className="num"><span className="swatch" style={{ background: colour(1) }} />{names[1]}</th></tr></thead>
             <tbody>
-              <tr><td>Players on the pitch</td><td className="num">{dots.length}</td></tr>
-              <tr><td>{names[0]} in view</td><td className="num">{dots.filter((d) => live.tracks[d.k]?.team === 0).length}</td></tr>
-              <tr><td>{names[1]} in view</td><td className="num">{dots.filter((d) => live.tracks[d.k]?.team === 1).length}</td></tr>
-              <tr><td>Ball</td><td className="num">{ball ? `${ball[0].toFixed(0)} m, ${ball[1].toFixed(0)} m` : "not seen"}</td></tr>
-              <tr><td>Last event</td><td className="num">{current ? `${current.kind} at ${current.clock}` : "none yet"}</td></tr>
-              {picked != null && run && <tr><td>Track #{live.tracks[picked]?.id} ({team === 0 || team === 1 ? names[team] : "no team"})</td><td className="num">{Math.round(run.dist)} m{run.kmh != null ? `, ${run.kmh.toFixed(1)} km/h` : ""}</td></tr>}
+              {table0.map((row, j) => (
+                <tr key={row.name}>
+                  <td>{row.name}<div className="muted" style={{ fontSize: 12 }}>{row.note === table1[j]?.note ? row.note : `${row.note} · ${table1[j]?.note ?? ""}`}</div></td>
+                  <td className="num">{row.value}</td>
+                  <td className="num">{table1[j]?.value}</td>
+                </tr>
+              ))}
+              {picked != null && run && <tr><td>Track #{live.tracks[picked]?.id} ({team === 0 || team === 1 ? names[team] : "no team"})</td><td className="num" colSpan={2}>{Math.round(run.dist)} m{run.kmh != null ? `, ${run.kmh.toFixed(1)} km/h` : ""}</td></tr>}
             </tbody>
           </table>
         </div>
