@@ -48,7 +48,10 @@ def test_demo_end_to_end(client):
     assert client.get(f"/api/matches/{mid}").status_code == 404
 
 
-def test_upload_needs_calibration(client, tmp_path):
+def test_upload_needs_calibration(client, tmp_path, monkeypatch):
+    from tactiq.vision import pitch_model
+
+    monkeypatch.setattr(pitch_model, "default_pitch_weights", lambda: None)  # no pitch model installed
     sim = synthetic.simulate(seconds=2, seed=1)
     video = synthetic.render(sim, tmp_path / "clip.mp4")
     r = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}, data={"team0": "Reds"})

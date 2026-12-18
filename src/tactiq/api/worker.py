@@ -211,10 +211,10 @@ def process(match_id: int) -> None:
 
 def auto_pitch(source, weights: str, max_frames: int | None, progress) -> dict:
     """A calibration from the pitch keypoint model, made on the copy that will be tracked."""
-    from ..vision.pitch_model import PitchModel, auto_calibration
+    from ..vision.pitch_model import PitchModel, auto_calibration, every_s_for
 
     progress("finding the pitch", 0.0)
-    every = _env_float("TACTIQ_PITCH_EVERY_S") or 1.0
+    every = _env_float("TACTIQ_PITCH_EVERY_S") or every_s_for(weights)
     return auto_calibration(
         source, PitchModel(weights), every_s=every, max_frames=max_frames, progress=lambda f: progress("finding the pitch", f)
     )

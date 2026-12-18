@@ -95,6 +95,34 @@ def test_default_weights_follow_the_environment(tmp_path, monkeypatch):
     assert pitch_model.default_pitch_weights() == "models/pitch.pt"
     monkeypatch.setenv("TACTIQ_PITCH_WEIGHTS", str(tmp_path / "missing.pt"))
     assert pitch_model.default_pitch_weights() is None
+    monkeypatch.delenv("TACTIQ_PITCH_WEIGHTS")
+    # the SoccerNet pair wins once both files are there, and is read every 2 s
+    (tmp_path / "models" / "nbjw").mkdir()
+    (tmp_path / "models" / "nbjw" / "SV_kp").write_bytes(b"x")
+    assert pitch_model.default_pitch_weights() == "models/pitch.pt"
+    (tmp_path / "models" / "nbjw" / "SV_lines").write_bytes(b"x")
+    assert pitch_model.default_pitch_weights() == "models/nbjw"
+    assert pitch_model.every_s_for("models/nbjw") == 2.0 and pitch_model.every_s_for("models/pitch.pt") == 1.0
+
+
+def test_soccernet_camera_gives_matching_points():
+    """The SoccerNet model's camera turned into points: they project back exactly, and the
+    ground under the picture is used when too few keypoints are in view."""
+    from tactiq.vision.calibration import fit_homography, project
+
+    m = pitch_model.SoccerNetPitch.__new__(pitch_model.SoccerNetPitch)
+    h_img = synthetic.camera()  # pitch metres -> pixels, like the real camera method returns
+    m.camera = lambda frame: h_img
+    img, pitch, conf = m(np.zeros((720, 1280, 3), np.uint8))
+    assert len(img) >= 10 and conf.min() == 1
+    h, _ = fit_homography(img, pitch)
+    assert np.abs(project(h, img) - pitch).max() < 1e-6
+    zoom = np.diag([20.0, 20.0, 1.0]) @ h_img  # a close-up: no keypoint lands in the picture
+    m.camera = lambda frame: zoom
+    img, pitch, _ = m(np.zeros((720, 1280, 3), np.uint8))
+    assert len(img) == 12 and np.isfinite(pitch).all()
+    m.camera = lambda frame: None
+    assert len(m(np.zeros((720, 1280, 3), np.uint8))[0]) == 0
 
 
 def test_two_clusters_when_the_model_labels_referees():

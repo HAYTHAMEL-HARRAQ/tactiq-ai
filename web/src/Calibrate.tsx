@@ -86,7 +86,7 @@ export const Calibrate = ({ id }: { id: number }) => {
         </div>
       ) : (
         <div className="card">
-          <p className="muted" style={{ margin: 0 }}>No pitch model is installed on this server yet, so the markings are clicked by hand below. Train one with notebooks/train_pitch_keypoints.ipynb and put pitch.pt in models/.</p>
+          <p className="muted" style={{ margin: 0 }}>No pitch model is installed on this server, so the markings are clicked by hand below. The Docker build normally downloads the SoccerNet-trained pitch model into models/nbjw (scripts/fetch_nbjw.py does it by hand).</p>
         </div>
       )}
       <DetectPreview id={id} />

@@ -126,7 +126,15 @@ the team most of its frames voted for.
 
 ### Pitch model
 
-`models/pitch.pt` is a YOLO11 pose model with 32 pitch keypoints (corners, box corners,
+The pitch is found automatically by the ready-made keypoint and line models of
+[No Bells, Just Whistles](https://github.com/mguti97/No-Bells-Just-Whistles), trained on
+SoccerNet-Calibration. No training is needed: the Docker build downloads the two weight files
+(2 x 265 MB, checked by sha256) into `models/nbjw/`, or run `python scripts/fetch_nbjw.py`. Each
+frame read gives a full camera, and the pitch plane gives the homography. On a 4-core CPU it
+takes about 6 s a frame, so it reads one frame every 2 s by default (`TACTIQ_PITCH_EVERY_S`).
+Its code is in `src/tactiq/vision/nbjw/` under GPL-2.0, as its `NOTICE.md` explains.
+
+Alternatively, `models/pitch.pt` is a YOLO11 pose model with 32 pitch keypoints (corners, box corners,
 penalty spots, the halfway line, the centre circle). Train it on a free Kaggle GPU with
 [`notebooks/train_pitch_keypoints.ipynb`](notebooks/train_pitch_keypoints.ipynb), on
 [football-field-detection](https://universe.roboflow.com/roboflow-jvuqo/football-field-detection-f07vi)

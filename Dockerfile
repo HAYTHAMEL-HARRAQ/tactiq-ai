@@ -14,6 +14,11 @@ FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# the SoccerNet-trained pitch models ("No Bells, Just Whistles", GPL-2.0; see
+# src/tactiq/vision/nbjw/NOTICE.md): 2 x 265 MB from the project's release, checked by sha256.
+# This layer comes before the code, so it is downloaded once and then cached.
+COPY scripts/fetch_nbjw.py /tmp/fetch_nbjw.py
+RUN python /tmp/fetch_nbjw.py /app/models/nbjw
 # CPU PyTorch keeps the image around 2 GB instead of 8; for a GPU, use an NVIDIA CUDA base image
 # and drop the extra index
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
