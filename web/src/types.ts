@@ -134,10 +134,26 @@ export type Analysis = {
   heatmaps: Record<TeamKey, number[][]>;
   average_positions: Record<TeamKey, { id: number; x: number; y: number; frames: number }[]>;
   replay: { fps: number; frames: (number | null)[][]; teams: { home: { players: unknown[] }; away: { players: unknown[] } } };
+  live?: Live;
   pitch_m: [number, number];
   report: {
     headline: string; summary: string; halves?: string;
     teams: { team: number; strengths: string[]; weaknesses: string[]; advice: string[] }[];
     key_moments: string[]; writer: string; llm_error?: string;
   };
+};
+
+export type LiveEntry = { frame: number; t: number; clock: string; team: number | null; kind: string; text: string; length_m?: number | null };
+
+/** The synced match view: positions as the camera sees them, a few times a second. */
+export type Live = {
+  video_fps: number;
+  first_frame: number;
+  step: number;
+  fps: number;
+  seconds: number;
+  tracks: { id: number; team: number }[];
+  /** [ball x, ball y, then (track index, x, y) for each player in view] */
+  frames: (number | null)[][];
+  log: LiveEntry[];
 };

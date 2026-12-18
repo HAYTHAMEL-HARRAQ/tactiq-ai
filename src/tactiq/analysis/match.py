@@ -229,6 +229,7 @@ def analyse(
         split = lo + (hi - lo + 1) // 2
     if split is not None and not (lo + MIN_HALF_S * fps <= split <= hi - MIN_HALF_S * fps):
         split = None
+    raw_pos, raw_ball = pos, ball  # as the camera sees it, for the synced match view
     pos, ball, flipped = normalise(pos, ball, split)
 
     teams_df = d["teams"]
@@ -279,6 +280,7 @@ def analyse(
         "heatmaps": overlay.heatmaps(pos),
         "average_positions": average_positions(pos),
         "replay": overlay.replay_json(pos, ball, fps, names=names),
+        "live": overlay.live_json(raw_pos, raw_ball, fps, passes=whole.get("passes"), events=evs),
         "pitch_m": [LENGTH, WIDTH],
     }
     result["report"] = writer_mod.write(result, mode=writer)

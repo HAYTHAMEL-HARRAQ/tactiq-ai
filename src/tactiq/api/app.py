@@ -29,6 +29,7 @@ from . import db, worker
 VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
 FILES = {
     "annotated.mp4": "video/mp4",
+    "match-view.mp4": "video/mp4",
     "report.pdf": "application/pdf",
     "match.json": "application/json",
     "pitch.csv": "text/csv",

@@ -16,8 +16,11 @@ import pandas as pd
 from . import detectors
 from .calibration import LENGTH, WIDTH
 
-TEAM_BGR = ((246, 130, 59), (22, 115, 249), (163, 163, 163))  # TEAM_COLOURS in tracking.py, as BGR
+TEAM_BGR = ((232, 155, 63), (51, 115, 238), (163, 163, 163))  # TEAM_COLOURS in tracking.py, as BGR
 BALL_BGR = (21, 204, 250)
+# the dashboard's dark look, as BGR: page, pitch, mown stripe, chalk, gold
+PANEL_BGR, PITCH_BGR, STRIPE_BGR = (12, 14, 10), (24, 36, 15), (28, 41, 18)
+CHALK_BGR, GOLD_BGR, INK_BGR = (150, 160, 152), (74, 207, 244), (236, 242, 238)
 HEAT_BINS = (21, 14)  # 5 m cells on a 105 x 68 pitch
 
 
@@ -165,6 +168,99 @@ def draw_minimap(
     return canvas
 
 
+def _flat_pitch(width: int) -> tuple[np.ndarray, float, float]:
+    """A flat top-down pitch, `width` pixels wide, with mown stripes and chalk lines. Returns
+    the image, the pixels per metre and the margin in pixels."""
+    import cv2
+
+    pad = 0.035 * width
+    s = (width - 2 * pad) / LENGTH
+    h = int(round(WIDTH * s + 2 * pad))
+    img = np.empty((h, width, 3), np.uint8)
+    img[:] = PITCH_BGR
+    for i in range(12):
+        if i % 2:
+            x0, x1 = int(pad + i * LENGTH / 12 * s), int(pad + (i + 1) * LENGTH / 12 * s)
+            img[int(pad) : int(h - pad), x0:x1] = STRIPE_BGR
+
+    def p(x, y):
+        return int(round(pad + x * s)), int(round(pad + y * s))
+
+    t = max(1, width // 500)
+    aa = cv2.LINE_AA
+    cv2.rectangle(img, p(0, 0), p(LENGTH, WIDTH), CHALK_BGR, t, aa)
+    cv2.line(img, p(LENGTH / 2, 0), p(LENGTH / 2, WIDTH), CHALK_BGR, t, aa)
+    cv2.circle(img, p(LENGTH / 2, WIDTH / 2), int(round(9.15 * s)), CHALK_BGR, t, aa)
+    cy = WIDTH / 2
+    for x0, sg in ((0.0, 1), (LENGTH, -1)):
+        cv2.rectangle(img, p(x0, cy - 20.16), p(x0 + sg * 16.5, cy + 20.16), CHALK_BGR, t, aa)
+        cv2.rectangle(img, p(x0, cy - 9.16), p(x0 + sg * 5.5, cy + 9.16), CHALK_BGR, t, aa)
+        cv2.circle(img, p(x0 + sg * 11, cy), t + 2, CHALK_BGR, -1, aa)
+    return img, s, pad
+
+
+def pitch_panel(
+    width: int,
+    xy: np.ndarray,
+    teams: np.ndarray,
+    ids=None,
+    ball: np.ndarray | None = None,
+    trail: list | None = None,
+    tilt: float = 0.16,
+    label: str = "2D pitch, same moment",
+) -> np.ndarray:
+    """The same moment on a dark, slightly tilted pitch, as wide as the video: a dot per player
+    in team colours with its track number, the ball, and the ball's path over the last second.
+    Stacked under the broadcast, it makes the exported video read like the dashboard."""
+    import cv2
+
+    flat, s, pad = _flat_pitch(width)
+    fh = flat.shape[0]
+    ph = int(round(fh * 0.66))
+    src = np.float32([[0, 0], [width, 0], [width, fh], [0, fh]])
+    inset = tilt * width
+    dst = np.float32([[inset, 0], [width - inset, 0], [width, ph], [0, ph]])
+    m = cv2.getPerspectiveTransform(src, dst)
+    panel = cv2.warpPerspective(flat, m, (width, ph), borderValue=PANEL_BGR)
+
+    def to_px(pts):
+        q = np.asarray(pts, float).reshape(-1, 2)
+        flat_px = np.c_[pad + q[:, 0] * s, pad + q[:, 1] * s].astype(np.float32)
+        return cv2.perspectiveTransform(flat_px[None], m)[0]
+
+    aa = cv2.LINE_AA
+    r = max(4, width // 150)
+    font = 0.32 * max(1.0, width / 900)
+    if trail:
+        pts = [b for b in trail if b is not None and np.isfinite(b).all()]
+        if len(pts) >= 2:
+            cv2.polylines(panel, [to_px(pts).astype(np.int32)], False, GOLD_BGR, max(1, r // 3), aa)
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    teams = np.asarray(teams, int).reshape(-1)
+    ids = list(ids) if ids is not None else [None] * len(xy)
+    ok = np.isfinite(xy).all(axis=1)
+    if ok.any():
+        px = to_px(xy[ok])
+        # far players first, so near ones are drawn on top
+        for j in np.argsort(px[:, 1]):
+            u, v = int(px[j, 0]), int(px[j, 1])
+            k = int(teams[ok][j])
+            colour = TEAM_BGR[k if k in (0, 1) else 2]
+            cv2.circle(panel, (u, v), r + 1, PANEL_BGR, -1, aa)
+            cv2.circle(panel, (u, v), r, colour, -1, aa)
+            tid = np.asarray(ids, dtype=object)[ok][j]
+            if tid is not None:
+                cv2.putText(panel, str(tid), (u + r + 2, v - r), cv2.FONT_HERSHEY_SIMPLEX, font, INK_BGR, 1, aa)
+    if ball is not None and np.isfinite(ball).all():
+        u, v = to_px(ball)[0].astype(int)
+        cv2.circle(panel, (int(u), int(v)), max(3, r - 2), PANEL_BGR, -1, aa)
+        cv2.circle(panel, (int(u), int(v)), max(2, r - 3), INK_BGR, -1, aa)
+    if label:
+        cv2.putText(panel, label.upper(), (int(0.02 * width), int(0.06 * ph) + 8), cv2.FONT_HERSHEY_SIMPLEX,
+                    font * 1.1, GOLD_BGR, 1, aa)
+    return panel
+
+
 # --------------------------------------------------------------------------- report
 
 
@@ -293,3 +389,88 @@ def _team_totals(phys: list[dict]) -> dict:
             "top_speed_kmh": float(g["top_speed_kmh"].max()),
         }
     return out
+
+
+PASS_EVENTS = {"progressive_pass", "long_pass"}  # already in the log as passes
+
+
+def live_json(
+    pos: pd.DataFrame,
+    ball: pd.DataFrame | None,
+    fps: float,
+    passes: list[dict] | None = None,
+    events: list[dict] | None = None,
+    out_fps: float | None = None,
+) -> dict:
+    """The synced match view: positions as the camera sees them (not mirrored by half), a few
+    times a second, with the event log on the same clock.
+
+    `frames[i]` is the moment `first_frame + i * step` of the video: `[ball x, ball y, then for
+    each player in view: index into tracks, x, y]`, in metres with y from the far touchline.
+    The video time of a frame is `(frame - 1) / video_fps`, as frames are counted from 1.
+    """
+    if pos.empty:
+        return {"frames": [], "tracks": [], "log": []}
+    lo, hi = int(pos["frame"].min()), int(pos["frame"].max())
+    seconds = (hi - lo + 1) / fps
+    out_fps = out_fps or (10.0 if seconds <= 900 else 5.0)
+    step = max(1, int(round(fps / out_fps)))
+    seen = pos.groupby("track_id").size()
+    keep = seen[seen >= max(3, fps / 2)].index  # half a second or more: drops flickers
+    p = pos[pos["track_id"].isin(keep)]
+    team = p.groupby("track_id")["team"].agg(lambda s: int(s.mode().iat[0]))
+    tracks = [{"id": int(t), "team": int(team[t])} for t in sorted(team.index)]
+    index = {t["id"]: i for i, t in enumerate(tracks)}
+    idx = list(range(lo, hi + 1, step))
+    by = {f: g for f, g in p[p["frame"].isin(idx)].groupby("frame")}
+    b = ball.drop_duplicates("frame").set_index("frame")[["x", "y"]].astype(float) if ball is not None and len(ball) else None
+    frames = []
+    for f in idx:
+        row: list = [None, None]
+        if b is not None and f in b.index:
+            bx, by_ = b.loc[f]
+            row = [round(float(bx), 1), round(float(by_), 1)]
+        g = by.get(f)
+        if g is not None:
+            for t, x, y in g[["track_id", "x", "y"]].itertuples(index=False):
+                row += [index[int(t)], round(float(x), 1), round(float(y), 1)]
+        frames.append(row)
+
+    def clock(frame: int) -> str:
+        s = (frame - lo) / fps
+        return f"{int(s // 60)}:{int(s % 60):02d}"
+
+    log = []
+    for ps in passes or []:
+        f = int(ps["frame"])
+        length = ps.get("length_m")
+        far = f", {length:.0f} m" if isinstance(length, (int, float)) else ""
+        if ps.get("complete"):
+            text = f"#{ps['from_id']} to #{ps['to_id']}{far}" + (", forward" if ps.get("progressive") else "")
+            kind = "Pass"
+        else:
+            text = f"#{ps['from_id']}, lost{far}"
+            kind = "Pass lost"
+        log.append({"frame": f, "t": round((f - lo) / fps, 2), "clock": clock(f), "team": int(ps["team"]),
+                    "kind": kind, "text": text, "length_m": length})
+    labels = {
+        "interception": "Interception", "regain": "Regain", "high_regain": "High regain", "counter": "Counter",
+        "box_entry": "Box entry", "long_possession": "Long spell", "shot": "Shot", "goal": "Goal",
+    }  # fmt: skip
+    for e in events or []:
+        if e.get("type") in PASS_EVENTS or e.get("frame") is None:
+            continue
+        f = int(e["frame"])
+        log.append({"frame": f, "t": round((f - lo) / fps, 2), "clock": clock(f), "team": e.get("team"),
+                    "kind": labels.get(e["type"], str(e["type"]).replace("_", " ").capitalize()), "text": e.get("text", "")})
+    log.sort(key=lambda r: r["frame"])
+    return {
+        "video_fps": round(float(fps), 3),
+        "first_frame": lo,
+        "step": step,
+        "fps": round(fps / step, 3),
+        "seconds": round(seconds, 2),
+        "tracks": tracks,
+        "frames": frames,
+        "log": log,
+    }

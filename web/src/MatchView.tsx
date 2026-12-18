@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { DetectPreview } from "./DetectPreview";
+import { LiveView } from "./LiveView";
 import { ActionsPitch, AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
 import type { ActionTeam, Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
 
-const TABS = ["Overview", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
+const TABS = ["Match view", "Overview", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
 type Tab = (typeof TABS)[number];
 const KEYS: TeamKey[] = ["0", "1"];
 
@@ -18,7 +19,7 @@ const pct = (v: number | null | undefined) => (v == null ? "–" : String(Math.r
 export const MatchView = ({ id }: { id: number }) => {
   const [row, setRow] = useState<MatchRow | null>(null);
   const [data, setData] = useState<Analysis | null>(null);
-  const [tab, setTab] = useState<Tab>("Overview");
+  const [tab, setTab] = useState<Tab>("Match view");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -44,7 +45,8 @@ export const MatchView = ({ id }: { id: number }) => {
   if (row.status !== "done" || !data) return <Waiting row={row} />;
 
   const names: [string, string] = [data.teams["0"].name, data.teams["1"].name];
-  const tabs = TABS.filter((t) => t !== "Video" || row.kind === "video");
+  const tabs = TABS.filter((t) => (t !== "Video" || row.kind === "video") && (t !== "Match view" || (data.live?.frames.length ?? 0) > 0));
+  const shownTab: Tab = tabs.includes(tab) ? tab : "Overview";
   return (
     <div>
       <div className="fixture">
@@ -60,17 +62,18 @@ export const MatchView = ({ id }: { id: number }) => {
       <h2 className="headline">{data.report.headline}</h2>
       <Legend names={names} />
       <div className="tabs" role="tablist">
-        {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
+        {tabs.map((t) => <button key={t} role="tab" aria-selected={shownTab === t} onClick={() => setTab(t)}>{t}</button>)}
       </div>
-      {tab === "Overview" && <Overview d={data} names={names} />}
-      {tab === "Positions" && <Positions d={data} names={names} />}
-      {tab === "Passing" && <Passing d={data} names={names} />}
-      {tab === "Actions" && <ActionsTab d={data} names={names} />}
-      {tab === "Halves" && <Halves d={data} names={names} />}
-      {tab === "Key events" && <Events d={data} names={names} />}
-      {tab === "Replay" && <ReplayTab d={data} />}
-      {tab === "Video" && <div className="card"><video src={api.file(id, "annotated.mp4")} controls /><p className="muted">Boxes coloured by team, with the positions on a small pitch in the corner.</p></div>}
-      {tab === "Report" && <Report d={data} id={id} names={names} />}
+      {shownTab === "Match view" && data.live && <LiveView live={data.live} names={names} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} />}
+      {shownTab === "Overview" && <Overview d={data} names={names} />}
+      {shownTab === "Positions" && <Positions d={data} names={names} />}
+      {shownTab === "Passing" && <Passing d={data} names={names} />}
+      {shownTab === "Actions" && <ActionsTab d={data} names={names} />}
+      {shownTab === "Halves" && <Halves d={data} names={names} />}
+      {shownTab === "Key events" && <Events d={data} names={names} />}
+      {shownTab === "Replay" && <ReplayTab d={data} />}
+      {shownTab === "Video" && <div className="card"><video src={api.file(id, "match-view.mp4")} controls /><p className="muted">The match with each player ringed in team colours and numbered, and the same moment on the 2D pitch underneath. <a href={api.file(id, "match-view.mp4")} download>Download this video</a> or <a href={api.file(id, "annotated.mp4")} download>the match video alone</a>.</p></div>}
+      {shownTab === "Report" && <Report d={data} id={id} names={names} />}
     </div>
   );
 };

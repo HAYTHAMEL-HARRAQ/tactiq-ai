@@ -37,7 +37,7 @@ import configparser
 import json
 import logging
 import os
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -49,7 +49,7 @@ from .teams import TeamClassifier, on_pitch, torso_colour
 
 log = logging.getLogger(__name__)
 
-TEAM_COLOURS = ("#3b82f6", "#f97316", "#a3a3a3")  # team 0, team 1, unassigned
+TEAM_COLOURS = ("#3f9be8", "#ee7333", "#a3a3a3")  # team 0, team 1, unassigned
 
 
 @dataclass
@@ -60,6 +60,7 @@ class VisionConfig:
     track_thresh: float = 0.4  # confidence needed to start a new track
     device: str = "cpu"
     warmup_frames: int = 30  # frames of shirt colours collected before fitting the team model
+    stacked: bool = True  # the exported video gets the 2D pitch under the broadcast (else a small map in the corner)
     min_grass: float = 0.3  # share of grass under a person's feet; 0 keeps everyone (stewards, bench)
     detector: str = "yolo"  # "yolo" (weights above), "roboflow" (hosted model below) or "blobs" (synthetic)
     roboflow_model: str = detectors.ROBOFLOW_MODEL
@@ -169,17 +170,20 @@ def track(
     positions: list[tuple] = []
     ball_frames = 0
     referee_boxes = 0
+    trail: deque = deque(maxlen=max(2, int(round(fps))))  # the ball over the last second
 
     palette = sv.ColorPalette.from_hex(list(TEAM_COLOURS))
     ellipse = sv.EllipseAnnotator(color=palette, color_lookup=sv.ColorLookup.CLASS, thickness=2)
     label = sv.LabelAnnotator(
         color=palette,
         color_lookup=sv.ColorLookup.CLASS,
-        text_scale=0.4,
+        text_scale=0.35,
+        text_padding=3,
         text_position=sv.Position.BOTTOM_CENTER,
     )
     triangle = sv.TriangleAnnotator(color=sv.Color.from_hex("#facc15"), base=16, height=14)
     sink = None
+    stacked_sink = None  # match-view.mp4: the broadcast with the 2D pitch stacked under it
     started = time.perf_counter()
     n = 0
     for n, frame in enumerate(frames, start=1):
@@ -238,9 +242,18 @@ def track(
             ball_m = np.array([bx, by], float)
         ball_frames += int(len(balls) > 0)
 
+        if pitch is not None:
+            trail.append(ball_m)
         if video:
+            stack = minimap and pitch is not None and cfg.stacked
             if sink is None:
                 h, w = frame.shape[:2]
+                if stack:
+                    from .overlay import pitch_panel
+
+                    ph = pitch_panel(w, np.empty((0, 2)), np.empty(0, int)).shape[0]
+                    stacked_sink = sv.VideoSink(str(out / "match-view.mp4"), sv.VideoInfo(width=w, height=h + ph, fps=fps), codec="mp4v")
+                    stacked_sink.__enter__()
                 info = sv.VideoInfo(width=w, height=h, fps=fps)
                 sink = sv.VideoSink(str(out / "annotated.mp4"), info, codec="mp4v")
                 sink.__enter__()
@@ -249,13 +262,27 @@ def track(
             canvas = label.annotate(canvas, shown, labels=[f"#{t}" for t in people.tracker_id])
             if len(balls):
                 canvas = triangle.annotate(canvas, balls[[int(np.argmax(balls.confidence))]])
-            if minimap and pitch is not None:
+            if stack:
+                from .overlay import pitch_panel
+
+                panel = pitch_panel(
+                    canvas.shape[1],
+                    feet_m,
+                    team_now if len(feet_m) else np.empty(0, int),
+                    ids=[int(t) for t in people.tracker_id] if len(feet_m) else [],
+                    ball=ball_m,
+                    trail=list(trail),
+                )
+                stacked_sink.write_frame(np.vstack([canvas, panel]))
+            elif minimap and pitch is not None:
                 from .overlay import draw_minimap
 
                 canvas = draw_minimap(canvas, feet_m, team_now if len(feet_m) else np.empty(0, int), ball_m)
             sink.write_frame(canvas)
     if sink is not None:
         sink.__exit__(None, None, None)
+    if stacked_sink is not None:
+        stacked_sink.__exit__(None, None, None)
     elapsed = time.perf_counter() - started
 
     write_mot(rows, out / "tracks.txt")

@@ -77,9 +77,14 @@ on, so a finding can always be checked against the data.
    corners, the centre circle and so on. Six or more, spread across the picture, work better.
    The page shows how far off the fit is in metres and flags a point that looks mislabelled.
    Clicked markings are used in place of the model when both exist.
-3. Start the analysis. Progress shows in the match list, and the result opens in nine tabs:
-   overview, positions (heatmaps, average positions, shape), passing networks, actions, halves,
-   key events, a 2D replay, the annotated video and the report.
+3. Start the analysis. Progress shows in the match list, and the result opens on the
+   **match view**: the video on top and the same moment on a 2D pitch underneath, in sync, with
+   a dot per player in team colours and its track number, the ball and its path, a timeline
+   with every event, a running event log (passes with who to whom and how far, interceptions,
+   regains, counters, box entries) and, for a player you click, the distance run so far and
+   the current speed. Nine more tabs follow: overview, positions (heatmaps, average positions,
+   shape), passing networks, actions, halves, key events, a 2D replay, the video and the
+   report. The exported `match-view.mp4` has the same 2D pitch stacked under the broadcast.
 
 From the command line:
 

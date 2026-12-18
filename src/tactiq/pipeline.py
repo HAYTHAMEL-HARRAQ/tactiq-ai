@@ -80,6 +80,8 @@ def run(
         )
     say("encoding video", 0.0)
     browser_video(out / "annotated.mp4")
+    if (out / "match-view.mp4").exists():
+        browser_video(out / "match-view.mp4")
     say("analysis", 0.0)
     result = match_mod.analyse(
         out, names=names, half_time_s=half_time_s, writer=writer, goals=goals, score_start=score_start

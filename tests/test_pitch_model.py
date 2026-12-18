@@ -105,3 +105,31 @@ def test_two_clusters_when_the_model_labels_referees():
     dark[:20, 0] += 8
     teams = TeamClassifier(clusters=2).fit(np.r_[light, dark])
     assert set(teams.predict(light)) == {0} and set(teams.predict(dark)) == {1}
+
+
+def test_live_view_data_follows_the_camera(tmp_path):
+    """The synced view keeps positions as the camera sees them and puts the log on its clock."""
+    from tactiq.analysis import match
+
+    sim = synthetic.simulate(seconds=60, seed=5)
+    synthetic.as_tracking_folder(sim, tmp_path / "run")
+    live = match.analyse(tmp_path / "run", writer="rules")["live"]
+    assert live["frames"] and live["tracks"] and live["log"]
+    assert live["fps"] == pytest.approx(live["video_fps"] / live["step"], rel=1e-3)
+    assert len(live["frames"]) == pytest.approx(live["seconds"] * live["fps"], abs=2)
+    # one moment, decoded: positions are on the pitch, and the indices name real tracks
+    row = live["frames"][len(live["frames"]) // 2]
+    players = [row[i : i + 3] for i in range(2, len(row), 3)]
+    assert players and all(0 <= k < len(live["tracks"]) for k, _, _ in players)
+    assert all(-5 <= x <= 110 and -5 <= y <= 73 for _, x, y in players)
+    assert [e["frame"] for e in live["log"]] == sorted(e["frame"] for e in live["log"])
+    assert {e["kind"] for e in live["log"]} & {"Pass", "Pass lost"}
+
+
+def test_pitch_panel_is_as_wide_as_the_video():
+    from tactiq.vision.overlay import pitch_panel
+
+    panel = pitch_panel(1280, np.array([[10.0, 10.0], [52.5, 34.0]]), np.array([0, 1]), ids=[3, 7], ball=np.array([50.0, 30.0]))
+    assert panel.shape[1] == 1280 and 300 < panel.shape[0] < 720
+    empty = pitch_panel(1280, np.empty((0, 2)), np.empty(0, int))
+    assert empty.shape == panel.shape
