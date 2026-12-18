@@ -20,7 +20,8 @@ export const api = {
   remove: (id: number) => fetch(`${BASE}/api/matches/${id}`, { method: "DELETE" }),
   process: (id: number) => fetch(`${BASE}/api/matches/${id}/process`, { method: "POST" }).then(json<MatchRow>),
   analysis: (id: number) => fetch(`${BASE}/api/matches/${id}/analysis`).then(json<Analysis>),
-  landmarks: () => fetch(BASE + "/api/landmarks").then(json<{ landmarks: Record<string, [number, number]> }>),
+  landmarks: () => fetch(BASE + "/api/landmarks").then(json<{ landmarks: Record<string, [number, number]>; auto_pitch?: boolean }>),
+  health: () => fetch(BASE + "/api/health", { cache: "no-store" }).then(json<{ ok: boolean; auto_pitch?: boolean }>),
   calibrate: (id: number, body: { image_size: [number, number]; points: Record<string, [number, number]> }) =>
     fetch(`${BASE}/api/matches/${id}/calibration`, {
       method: "PUT",
@@ -30,4 +31,5 @@ export const api = {
   file: (id: number, name: string) => `${BASE}/api/matches/${id}/files/${name}`,
   frame: (id: number) => `${BASE}/api/matches/${id}/frame.jpg`,
   detect: (id: number, t: number) => `${BASE}/api/matches/${id}/detect.jpg?t=${t}`,
+  pitch: (id: number, t: number) => `${BASE}/api/matches/${id}/pitch.jpg?t=${t}`,
 };

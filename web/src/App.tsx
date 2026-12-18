@@ -50,9 +50,9 @@ export const App = () => {
   );
 };
 
-const statusText = (m: MatchRow) => {
+const statusText = (m: MatchRow, auto: boolean) => {
   if (m.status === "processing") return `${m.stage ?? "working"} ${Math.round(m.progress * 100)}%`;
-  if (m.status === "uploaded") return m.calibrated ? "ready to analyse" : "needs calibration";
+  if (m.status === "uploaded") return m.calibrated || auto ? "ready to analyse" : "needs calibration";
   return m.status;
 };
 
@@ -62,6 +62,11 @@ const Home = () => {
   const [rows, setRows] = useState<MatchRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [auto, setAuto] = useState(false);
+
+  useEffect(() => {
+    api.health().then((h) => setAuto(Boolean(h.auto_pitch))).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -114,7 +119,7 @@ const Home = () => {
             <label className="field">Second half starts at (s)<input type="number" name="half_time_s" min={0} step="any" placeholder="middle of clip" /></label>
             <label className="field">Only the first N frames<input type="number" name="max_frames" min={1} placeholder="all" /></label>
           </div>
-          <p className="muted">Teams are told apart by shirt colour: the lighter kit is the first team. A wide, fixed camera works best. After the upload you click a few pitch markings so positions can be measured in metres.</p>
+          <p className="muted">Teams are told apart by shirt colour: the lighter kit is the first team. A wide, fixed camera works best. After the upload the pitch markings are found for you (or you click a few), so positions are measured in metres.</p>
           <div><button className="btn primary" disabled={busy}>{busy ? "Uploading…" : "Upload"}</button></div>
         </form>
         <div className="card accent stack">
@@ -134,7 +139,7 @@ const Home = () => {
                 <tr key={m.id}>
                   <td><a href={m.status === "uploaded" && !m.calibrated ? `#/match/${m.id}/calibrate` : `#/match/${m.id}`}>{m.title}</a><div className="muted">{m.teams[0]} v {m.teams[1]}</div></td>
                   <td>
-                    <span className={statusClass(m)}>{statusText(m)}</span>
+                    <span className={statusClass(m)}>{statusText(m, auto)}</span>
                     {m.status === "processing" && <div className="progress"><div style={{ width: `${m.progress * 100}%` }} /></div>}
                     {m.status === "failed" && <div className="error muted">{m.error}</div>}
                   </td>

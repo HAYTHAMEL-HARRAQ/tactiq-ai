@@ -70,9 +70,13 @@ on, so a finding can always be checked against the data.
 ## Using a real video
 
 1. Upload the video in the dashboard. The lighter kit becomes the first team; you can rename both.
-2. Click at least four pitch markings on the first frame: corners, penalty box corners, the
-   centre circle and so on. Six or more, spread across the picture, work better. The page shows
-   how far off the fit is in metres and flags a point that looks mislabelled.
+2. Map the pitch. With the pitch model installed (`models/pitch.pt`, see
+   [Pitch model](#pitch-model)), this is automatic: the page shows the pitch it finds on any
+   second of the clip, and *Analyse with automatic mapping* starts the run. Without it, or if
+   you prefer, click at least four pitch markings on the first frame: corners, penalty box
+   corners, the centre circle and so on. Six or more, spread across the picture, work better.
+   The page shows how far off the fit is in metres and flags a point that looks mislabelled.
+   Clicked markings are used in place of the model when both exist.
 3. Start the analysis. Progress shows in the match list, and the result opens in nine tabs:
    overview, positions (heatmaps, average positions, shape), passing networks, actions, halves,
    key events, a 2D replay, the annotated video and the report.
@@ -109,6 +113,26 @@ and non-maximum suppression runs across classes so one player keeps one box. Wit
 weights, Ultralytics' COCO `yolo11n.pt` is used, which sees people and the ball only, so
 referees count as players. `--detector roboflow` uses a hosted Roboflow model instead and
 needs `ROBOFLOW_API_KEY`.
+
+With a model that labels referees and goalkeepers itself (yours does), referees never join a
+team, goalkeepers are tracked apart and given the team whose goal they guard, and the shirt
+colours of the remaining players are split into exactly two teams. Each tracked player keeps
+the team most of its frames voted for.
+
+### Pitch model
+
+`models/pitch.pt` is a YOLO11 pose model with 32 pitch keypoints (corners, box corners,
+penalty spots, the halfway line, the centre circle). Train it on a free Kaggle GPU with
+[`notebooks/train_pitch_keypoints.ipynb`](notebooks/train_pitch_keypoints.ipynb), on
+[football-field-detection](https://universe.roboflow.com/roboflow-jvuqo/football-field-detection-f07vi)
+(Roboflow Universe, CC BY 4.0). The notebook first checks that the dataset's keypoint order
+matches `src/tactiq/vision/pitch_model.py`. Put the downloaded `pitch.pt` in `models/`, or name
+it in `TACTIQ_PITCH_WEIGHTS`.
+
+During a run the model reads one frame a second (`TACTIQ_PITCH_EVERY_S`). Each frame with four
+or more keypoints that fit a camera within 1.5 m becomes a keyframe, and the frames between are
+interpolated, so a panning camera is followed. `GET /api/matches/{id}/pitch.jpg?t=` draws the
+found keypoints and the whole pitch back onto a frame, to check the mapping.
 
 Keys are read from the environment only. For Docker, copy `.env.example` to `.env`, which is
 git-ignored.
@@ -184,6 +208,7 @@ What video alone cannot give:
 | POST | `/api/demo` | queue a simulated match |
 | GET, PATCH, DELETE | `/api/matches/{id}` | one match; rename teams, set the half-time split or the real score; delete |
 | GET | `/api/landmarks` | pitch landmark names and positions |
+| GET | `/api/matches/{id}/pitch.jpg?t=` | a frame with the pitch keypoints the model finds and the pitch drawn back on |
 | GET | `/api/matches/{id}/frame.jpg` | first frame, for calibration |
 | PUT | `/api/matches/{id}/calibration` | save clicked landmarks, returns the fit error |
 | POST | `/api/matches/{id}/process` | start the analysis |
@@ -277,8 +302,9 @@ Not tested yet:
   based on depth order is used instead. Treat the formation as a hint.
 - **Track fragmentation:** in the 70-second synthetic video, 23 people produced 174 tracks.
   Team-level numbers hold up; per-player numbers over a long match need re-identification.
-- **Calibration** is manual. A broadcast camera that pans needs a keyframe every time the view
-  changes a lot; automatic pitch-line detection would remove that step.
+- **Pitch mapping** from the keypoint model has not been measured on real matches yet, and its
+  training set is small (317 images). Close-ups with few markings in view give no keyframe and
+  are bridged from the frames around them. Clicking the markings remains as a fallback.
 - **Shots, goals and the measures built on them** (dangerous possessions, high-impact actions)
   come from a flat ball path; see [How far each one can be trusted from video](#how-far-each-one-can-be-trusted-from-video).
   Give the real goals when you have them.

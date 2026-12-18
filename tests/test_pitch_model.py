@@ -1,0 +1,107 @@
+"""Automatic pitch mapping, with a stand-in for the keypoint model: the synthetic camera is
+known, so the stand-in returns exactly where each keypoint sits in the picture, plus noise."""
+
+import json
+
+import numpy as np
+import pytest
+
+from tactiq import synthetic
+from tactiq.vision import pitch_model
+from tactiq.vision.calibration import LANDMARKS, CameraTrack, project
+from tactiq.vision.pitch_model import KEYPOINTS, PITCH_XY, auto_calibration, select
+from tactiq.vision.teams import TeamClassifier
+
+
+class FakePitchModel:
+    """What a trained model would say on the synthetic camera: the keypoints in view, a little off."""
+
+    def __init__(self, width=1280, height=720, noise=1.0, seed=0, blind_every=0):
+        self.h = synthetic.camera(width, height)
+        self.size = (width, height)
+        self.rng = np.random.default_rng(seed)
+        self.noise, self.blind_every, self.calls = noise, blind_every, 0
+
+    def __call__(self, frame):
+        self.calls += 1
+        if self.blind_every and self.calls % self.blind_every == 0:
+            return np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0)
+        img = synthetic.to_image(self.h, PITCH_XY) + self.rng.normal(0, self.noise, (len(PITCH_XY), 2))
+        conf = np.full(len(img), 0.9)
+        out = (img[:, 0] < 0) | (img[:, 1] < 0) | (img[:, 0] > self.size[0]) | (img[:, 1] > self.size[1])
+        conf[out] = 0.1
+        return select(img, conf, 0.5)
+
+
+def test_keypoints_match_the_named_landmarks():
+    assert len(KEYPOINTS) == 32
+    assert len({n for n, _, _ in KEYPOINTS}) == 32
+    shared = [(n, x, y) for n, x, y in KEYPOINTS if n in LANDMARKS]
+    assert len(shared) >= 24
+    for n, x, y in shared:
+        assert LANDMARKS[n] == pytest.approx((x, y)), n
+    # every line drawn joins two existing keypoints
+    assert all(0 <= a < 32 and 0 <= b < 32 for a, b in pitch_model.LINES)
+
+
+def test_select_drops_unsure_and_missing_points():
+    xy = np.array([[100, 200], [0, 0], [300, 400], [50, 60]], float)
+    conf = np.array([0.9, 0.9, 0.2, 0.7])
+    img, pitch, c = select(xy, conf, 0.5)
+    assert img.tolist() == [[100, 200], [50, 60]]
+    assert pitch.tolist() == [PITCH_XY[0].tolist(), PITCH_XY[3].tolist()]
+    assert c.tolist() == [0.9, 0.7]
+
+
+def test_auto_calibration_recovers_the_camera(tmp_path):
+    sim = synthetic.simulate(seconds=4, seed=2)
+    video = synthetic.render(sim, tmp_path / "clip.mp4")
+    fake = FakePitchModel(blind_every=3)
+    cal = auto_calibration(video, fake, every_s=0.5)
+    assert cal["source"] == "pitch-model"
+    assert cal["image_size"] == [1280, 720]
+    assert 4 <= len(cal["keyframes"]) < cal["frames_checked"]  # blind frames are skipped
+    assert cal["keyframes"][0]["frame"] == 1
+    path = tmp_path / "cal.json"
+    path.write_text(json.dumps(cal))
+    cam = CameraTrack.from_json(path)
+    # a few spots on the pitch, seen through the true camera, land where they should
+    spots = np.array([[30, 20], [52.5, 34], [80, 50]])
+    pixels = synthetic.to_image(synthetic.camera(), spots)
+    assert np.abs(project(cam.homography_at(7), pixels) - spots).max() < 0.5
+
+
+def test_auto_calibration_says_when_nothing_is_found(tmp_path):
+    sim = synthetic.simulate(seconds=2, seed=2)
+    video = synthetic.render(sim, tmp_path / "clip.mp4")
+    with pytest.raises(ValueError, match="no usable pitch markings"):
+        auto_calibration(video, lambda f: (np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0)))
+
+
+def test_draw_puts_the_pitch_back_on_the_frame():
+    fake = FakePitchModel(noise=0)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    img, pitch, _ = fake(frame)
+    out = pitch_model.draw(frame, img, pitch)
+    assert out.shape == frame.shape and out.any() and not frame.any()
+
+
+def test_default_weights_follow_the_environment(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TACTIQ_PITCH_WEIGHTS", raising=False)
+    assert pitch_model.default_pitch_weights() is None
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "pitch.pt").write_bytes(b"x")
+    assert pitch_model.default_pitch_weights() == "models/pitch.pt"
+    monkeypatch.setenv("TACTIQ_PITCH_WEIGHTS", str(tmp_path / "missing.pt"))
+    assert pitch_model.default_pitch_weights() is None
+
+
+def test_two_clusters_when_the_model_labels_referees():
+    rng = np.random.default_rng(0)
+    light = rng.normal([80, 0, 0], 2, (40, 3))
+    dark = rng.normal([25, 0, 0], 2, (40, 3))
+    # two shades of one dark kit would be split by a third cluster; with two they stay one team
+    dark[:20, 0] += 8
+    teams = TeamClassifier(clusters=2).fit(np.r_[light, dark])
+    assert set(teams.predict(light)) == {0} and set(teams.predict(dark)) == {1}

@@ -61,7 +61,7 @@ app.add_middleware(
     allow_origin_regex=r"https://[a-z0-9-]+\.vercel\.app|http://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Detections"],
+    expose_headers=["X-Detections", "X-Pitch"],
 )
 
 
@@ -90,7 +90,9 @@ def _run_folder(m: db.Match) -> Path:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "database": db.engine().dialect.name}
+    from ..vision.pitch_model import default_pitch_weights
+
+    return {"ok": True, "database": db.engine().dialect.name, "auto_pitch": default_pitch_weights() is not None}
 
 
 @app.get("/api/matches")
@@ -210,7 +212,13 @@ def delete_match(match_id: int):
 @app.get("/api/landmarks")
 def landmarks():
     """Named pitch points (metres, 105 x 68, origin at the far-left corner) that can be clicked."""
-    return {"pitch_m": [105.0, 68.0], "landmarks": {k: list(v) for k, v in LANDMARKS.items()}}
+    from ..vision.pitch_model import default_pitch_weights
+
+    return {
+        "pitch_m": [105.0, 68.0],
+        "landmarks": {k: list(v) for k, v in LANDMARKS.items()},
+        "auto_pitch": default_pitch_weights() is not None,
+    }
 
 
 @app.get("/api/matches/{match_id}/frame.jpg")
@@ -288,6 +296,59 @@ def detect_frame(match_id: int, t: float = 0.0):
     )
 
 
+_PITCH = {}
+
+
+def _pitch_model():
+    """One pitch keypoint model per process, or None when no weights are installed."""
+    from ..vision.pitch_model import PitchModel, default_pitch_weights
+
+    weights = default_pitch_weights()
+    if weights is None:
+        return None
+    if weights not in _PITCH:
+        _PITCH[weights] = PitchModel(weights)
+    return _PITCH[weights]
+
+
+@app.get("/api/matches/{match_id}/pitch.jpg")
+def pitch_frame(match_id: int, t: float = 0.0):
+    """The frame at `t` seconds with the pitch keypoints the model found and, through the camera
+    they give, the whole pitch drawn back on: how good the automatic mapping is on this clip."""
+    import cv2
+
+    from ..vision.calibration import fit_homography as fit
+    from ..vision.calibration import reprojection_error as reproj
+    from ..vision.pitch_model import draw
+
+    m = _get(match_id)
+    if not m.video:
+        raise HTTPException(404, "this match has no video")
+    model = _pitch_model()
+    if model is None:
+        raise HTTPException(404, "no pitch model installed: put pitch.pt in models/ (see notebooks/)")
+    cap = cv2.VideoCapture(str(m.folder() / m.video))
+    if t > 0:
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+    ok, img = cap.read()
+    cap.release()
+    if not ok:
+        raise HTTPException(422, "could not read a frame at that time")
+    try:
+        pts, pitch, _ = model(img)
+        out = draw(img, pts, pitch)
+    except Exception as e:
+        raise HTTPException(500, f"the pitch model could not run: {e}") from e
+    info: dict = {"keypoints": int(len(pts))}
+    if len(pts) >= 4:
+        h, inl = fit(pts, pitch)
+        info["mean_error_m"] = round(reproj(h, pts[inl], pitch[inl]), 2)
+    ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return Response(
+        buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store", "X-Pitch": json.dumps(info)}
+    )
+
+
 class Calibration(BaseModel):
     image_size: tuple[int, int]
     points: dict[str, tuple[float, float]] = Field(description="landmark name -> [x, y] in image pixels")
@@ -331,7 +392,10 @@ def process(match_id: int):
     if m.status in ("queued", "processing"):
         raise HTTPException(409, f"already {m.status}")
     if m.kind == "video" and not m.calibration:
-        raise HTTPException(400, "calibrate the camera first")
+        from ..vision.pitch_model import default_pitch_weights
+
+        if default_pitch_weights() is None:
+            raise HTTPException(400, "calibrate the camera first")
     db.update(match_id, status="queued", stage="queued", progress=0.0, error=None)
     return _get(match_id).public()
 

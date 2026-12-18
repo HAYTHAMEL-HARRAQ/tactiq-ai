@@ -125,17 +125,20 @@ class TeamClassifier:
     """Two-team split from shirt colours, no labels needed.
 
     k-means with three clusters, so referees and goalkeepers can fall into their own
-    cluster; the two biggest clusters are the teams and the rest is "unassigned" (2).
+    cluster; the two biggest clusters are the teams and the rest is "unassigned" (2). When the
+    detector labels referees and goalkeepers itself, they never reach the split, so two
+    clusters are used (`clusters=2`): a third would only cut one team in two.
     """
 
-    def __init__(self, seed: int = 0):
+    def __init__(self, seed: int = 0, clusters: int = 3):
         self.seed = seed
+        self.clusters = clusters
         self.model = None
         self.team_of_cluster: dict[int, int] = {}
 
     def fit(self, colours: np.ndarray) -> TeamClassifier:
         colours = np.asarray(colours, float)
-        k = 3 if len(colours) >= 30 else 2
+        k = self.clusters if len(colours) >= 30 else 2
         self.model = KMeans(n_clusters=k, n_init=10, random_state=self.seed).fit(colours)
         sizes = np.bincount(self.model.labels_, minlength=k)
         order = np.argsort(-sizes)

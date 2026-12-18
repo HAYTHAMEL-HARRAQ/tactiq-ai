@@ -166,17 +166,25 @@ def process(match_id: int) -> None:
         else:
             if not video:
                 raise ValueError("no video uploaded")
+            pitch_weights = None
             if not calibration:
-                raise ValueError("calibrate the camera first: click at least 4 pitch landmarks on the first frame")
+                from ..vision.pitch_model import default_pitch_weights
+
+                pitch_weights = default_pitch_weights()
+                if not pitch_weights:
+                    raise ValueError("calibrate the camera first: click at least 4 pitch landmarks on the first frame")
             source, stride = folder / video, 1
             target_fps, max_seconds = _env_float("TACTIQ_TARGET_FPS"), _env_float("TACTIQ_MAX_SECONDS")
             max_width = _env_int("TACTIQ_MAX_WIDTH")
             if target_fps or max_seconds or max_width:
                 progress("preparing", 0.0)
                 source, stride, _, scale = light_copy(source, folder / "light.mp4", target_fps, max_seconds, max_width)
-                calibration = light_calibration(calibration, stride, scale)
+                if calibration:
+                    calibration = light_calibration(calibration, stride, scale)
                 if max_frames:
                     max_frames = max(1, max_frames // stride)
+            if not calibration:
+                calibration = auto_pitch(source, pitch_weights, max_frames, progress)
             cal_path = folder / "calibration.json"
             cal_path.write_text(json.dumps(calibration))
             result = pipeline.run(
@@ -194,6 +202,17 @@ def process(match_id: int) -> None:
     except Exception as e:  # the match is marked failed; the worker carries on
         log.error("match %s failed: %s", match_id, traceback.format_exc())
         db.update(match_id, status="failed", error=f"{type(e).__name__}: {e}"[:2000])
+
+
+def auto_pitch(source, weights: str, max_frames: int | None, progress) -> dict:
+    """A calibration from the pitch keypoint model, made on the copy that will be tracked."""
+    from ..vision.pitch_model import PitchModel, auto_calibration
+
+    progress("finding the pitch", 0.0)
+    every = _env_float("TACTIQ_PITCH_EVERY_S") or 1.0
+    return auto_calibration(
+        source, PitchModel(weights), every_s=every, max_frames=max_frames, progress=lambda f: progress("finding the pitch", f)
+    )
 
 
 def run_once() -> bool:

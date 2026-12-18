@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { DetectPreview } from "./DetectPreview";
+import { PitchPreview } from "./PitchPreview";
 import { Pitch } from "./charts";
 import type { MatchRow } from "./types";
 
@@ -17,11 +18,13 @@ export const Calibrate = ({ id }: { id: number }) => {
   const [size, setSize] = useState<Pt | null>(null);
   const [result, setResult] = useState<{ mean_error_m: number; outliers: string[]; hint: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [auto, setAuto] = useState(false);
 
   useEffect(() => {
     api.get(id).then(setMatch).catch((e: Error) => setError(e.message));
     api.landmarks().then((d) => {
       setMarks(d.landmarks);
+      setAuto(Boolean(d.auto_pitch));
       setSelected(Object.keys(d.landmarks)[0] ?? null);
     });
   }, [id]);
@@ -60,11 +63,38 @@ export const Calibrate = ({ id }: { id: number }) => {
   const n = Object.keys(points).length;
   return (
     <div className="stack">
-      <div>
-        <h2>Calibrate the camera{match ? `: ${match.title}` : ""}</h2>
-        <p className="muted">Pick a pitch marking on the right (or on the small pitch), then click where it is on the frame. Four points are the minimum; six or more spread across the picture give better positions. A fixed camera needs this once.</p>
+      <div className="view-head">
+        <div>
+          <p className="eyebrow">Step 2 of 2: put the players on the pitch</p>
+          <h1>{match ? match.title : "Map the pitch"}</h1>
+          <p className="lede">
+            {auto
+              ? "The pitch model finds the pitch markings by itself, every second of the clip, so it follows the camera as it pans. Check it on a frame, then analyse."
+              : "Click a few pitch markings so positions can be measured in metres."}
+          </p>
+        </div>
       </div>
+      {auto ? (
+        <div className="card accent stack">
+          <div className="card-head"><h2>Automatic pitch mapping</h2><span>Pitch model</span></div>
+          <PitchPreview id={id} />
+          <div className="row">
+            <button className="btn primary" onClick={analyse}>Analyse with automatic mapping</button>
+            <span className="muted">Clicked markings below, if you save them, are used instead.</span>
+          </div>
+          {error && <p className="error">{error}</p>}
+        </div>
+      ) : (
+        <div className="card">
+          <p className="muted" style={{ margin: 0 }}>No pitch model is installed on this server yet, so the markings are clicked by hand below. Train one with notebooks/train_pitch_keypoints.ipynb and put pitch.pt in models/.</p>
+        </div>
+      )}
       <DetectPreview id={id} />
+      <div className="card-head" style={{ marginTop: 8 }}>
+        <h2>{auto ? "Or click the markings yourself" : "Click the pitch markings"}</h2>
+        <span>Manual</span>
+      </div>
+      <p className="muted" style={{ margin: 0 }}>Pick a pitch marking on the right (or on the small pitch), then click where it is on the frame. Four points are the minimum; six or more spread across the picture give better positions. A fixed camera needs this once.</p>
       <div className="calib">
         <div className="card">
           <div className="chart">

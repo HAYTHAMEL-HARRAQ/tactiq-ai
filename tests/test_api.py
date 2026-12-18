@@ -94,3 +94,46 @@ def test_detect_preview_draws_boxes(client, tmp_path, monkeypatch):
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
     counts = json.loads(r.headers["x-detections"])
     assert counts.get("person", 0) >= 5
+
+
+
+def test_upload_runs_with_the_pitch_model_and_no_clicks(client, tmp_path, monkeypatch):
+    """With a pitch model installed, a video is analysed without a clicked calibration."""
+    import json
+
+    from test_pitch_model import FakePitchModel
+
+    from tactiq.vision import pitch_model
+
+    monkeypatch.setenv("TACTIQ_DETECTOR", "blobs")
+    monkeypatch.setattr(pitch_model, "default_pitch_weights", lambda: "pitch.pt")
+    monkeypatch.setattr(pitch_model, "PitchModel", lambda weights: FakePitchModel())
+    sim = synthetic.simulate(seconds=12, seed=4)
+    video = synthetic.render(sim, tmp_path / "clip.mp4")
+    mid = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}).json()["id"]
+    assert client.get("/api/landmarks").json()["auto_pitch"] is True
+    assert client.get("/api/health").json()["auto_pitch"] is True
+    assert client.post(f"/api/matches/{mid}/process").status_code == 202
+    m = wait(client, mid, timeout=300)
+    assert m["status"] == "done", m["error"]
+    cal = json.loads(next(tmp_path.rglob("calibration.json")).read_text())
+    assert cal["source"] == "pitch-model" and cal["keyframes"]
+
+
+def test_pitch_check_frame(client, tmp_path, monkeypatch):
+    import json
+
+    from test_pitch_model import FakePitchModel
+
+    from tactiq.api import app as app_mod
+
+    sim = synthetic.simulate(seconds=2, seed=1)
+    video = synthetic.render(sim, tmp_path / "clip.mp4")
+    mid = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}).json()["id"]
+    monkeypatch.setattr(app_mod, "_pitch_model", lambda: None)
+    assert client.get(f"/api/matches/{mid}/pitch.jpg").status_code == 404
+    monkeypatch.setattr(app_mod, "_pitch_model", lambda: FakePitchModel(noise=0))
+    r = client.get(f"/api/matches/{mid}/pitch.jpg?t=0.5")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    info = json.loads(r.headers["X-Pitch"])
+    assert info["keypoints"] >= 10 and info["mean_error_m"] < 0.1

@@ -158,7 +158,9 @@ def track(
     ball_rows: list[tuple] = []
     ball_px: list[tuple] = []
 
-    teams = TeamClassifier()
+    # a model with its own referee and goalkeeper classes keeps them out of the split: 2 clusters
+    has_roles = {detectors.REFEREE, detectors.GOALKEEPER} <= set(getattr(detector, "kinds", {}).values())
+    teams = TeamClassifier(clusters=2 if has_roles else 3)
     warm: list[np.ndarray] = []
     votes: dict[int, Counter] = defaultdict(Counter)
     keeper_votes: Counter = Counter()
