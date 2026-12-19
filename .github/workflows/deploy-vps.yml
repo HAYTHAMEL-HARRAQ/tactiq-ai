@@ -38,13 +38,15 @@ jobs:
       - name: Install sshpass
         run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
 
+      # web/src is cleared first: a page file deleted from the repo would otherwise stay on the
+      # server and break the dashboard build
       - name: Copy the code to the server
         env:
           SSHPASS: ${{ secrets.VPS_PASSWORD }}
         run: |
           tar czf - --exclude=.git --exclude=web/node_modules . \
             | sshpass -e ssh -o StrictHostKeyChecking=accept-new root@$VPS_HOST \
-              "mkdir -p $APP_DIR && tar xzf - -C $APP_DIR"
+              "mkdir -p $APP_DIR && rm -rf $APP_DIR/web/src && tar xzf - -C $APP_DIR"
 
       - name: Pass the football-data.org token to the server
         env:
