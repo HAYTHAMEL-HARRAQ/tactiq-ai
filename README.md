@@ -218,7 +218,6 @@ What video alone cannot give:
 |---|---|---|
 | GET | `/api/health` | status |
 | GET, POST | `/api/matches` | list matches, upload a video |
-| POST | `/api/demo` | queue a simulated match |
 | GET, PATCH, DELETE | `/api/matches/{id}` | one match; rename teams, set the half-time split or the real score; delete |
 | GET | `/api/landmarks` | pitch landmark names and positions |
 | GET | `/api/matches/{id}/pitch.jpg?t=` | a frame with the pitch keypoints the model finds and the pitch drawn back on |

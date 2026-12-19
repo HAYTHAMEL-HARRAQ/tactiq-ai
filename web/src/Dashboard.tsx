@@ -71,10 +71,6 @@ export const Dashboard = ({ rows, error }: { rows: MatchRow[]; error: string | n
   const players = sum(done.map((m) => m.summary?.players_tracked));
   const times = done.map((m) => m.summary?.processing_s).filter((v): v is number => v != null);
   const avgTime = times.length ? sum(times) / times.length : null;
-  const demo = async () => {
-    const m = await api.demo().catch(() => null);
-    if (m) window.location.hash = `#/match/${m.id}`;
-  };
 
   return (
     <div>
@@ -86,7 +82,6 @@ export const Dashboard = ({ rows, error }: { rows: MatchRow[]; error: string | n
         </div>
         <div className="row">
           <a className="btn primary big" href="#/upload"><Icon.plus />Analyze new match</a>
-          <button className="btn big" onClick={demo}>Run the demo</button>
         </div>
       </div>
 
@@ -102,7 +97,7 @@ export const Dashboard = ({ rows, error }: { rows: MatchRow[]; error: string | n
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-head"><h2>Recent matches</h2><a className="btn small" href="#/matches">All matches</a></div>
         {rows.length === 0 ? (
-          <div className="empty-note">No matches yet. Upload one, or run the demo to see a full analysis in a few seconds.</div>
+          <div className="empty-note">No matches yet. Upload one to see the full analysis.</div>
         ) : (
           <div className="match-cards">{rows.slice(0, 6).map((m) => <MatchCard key={m.id} m={m} auto={auto} />)}</div>
         )}
@@ -206,10 +201,6 @@ export const Upload = () => {
       setBusy(false);
     }
   };
-  const demo = async () => {
-    const m = await api.demo().catch((err: Error) => { setError(err.message); return null; });
-    if (m) window.location.hash = `#/match/${m.id}`;
-  };
   return (
     <div>
       <div className="view-head">
@@ -237,11 +228,6 @@ export const Upload = () => {
           {error && <p className="error">{error}</p>}
         </form>
         <div className="stack">
-          <div className="card accent stack">
-            <div className="card-head"><h2>No video at hand?</h2><span>Demo</span></div>
-            <p className="muted" style={{ margin: 0 }}>The demo simulates a three-minute match with known passes and shapes and runs the same analysis on it. It takes a few seconds and needs no GPU.</p>
-            <div><button className="btn" onClick={demo}>Run the demo match</button></div>
-          </div>
           <div className="card">
             <div className="card-head"><h2>What happens next</h2></div>
             <ol className="roadmap">

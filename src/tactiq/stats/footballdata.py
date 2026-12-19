@@ -120,6 +120,8 @@ def sync(data_dir: Path, tok: str | None = None, competitions: list[str] = FREE,
                 continue
             comp.setdefault("competition", d.get("competition"))
             comp.setdefault("season", d.get("season"))
+            if d.get("area"):
+                comp.setdefault("area", d.get("area"))
             comp[key] = d.get(key)
         if comp.get("competition"):
             out["competitions"].append(comp)
@@ -135,14 +137,25 @@ def sync(data_dir: Path, tok: str | None = None, competitions: list[str] = FREE,
     return out
 
 
+_memo: dict[Path, tuple[float, dict]] = {}
+
+
 def load(data_dir: Path) -> dict | None:
+    """The cached answers, parsed once per change of the file."""
     p = cache_path(data_dir)
-    if not p.exists():
-        return None
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        mtime = p.stat().st_mtime
+    except OSError:
+        return None
+    hit = _memo.get(p)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
     except Exception:
         return None
+    _memo[p] = (mtime, data)
+    return data
 
 
 def season_label(season: dict | None) -> str:

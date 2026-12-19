@@ -8,7 +8,7 @@ export type MatchRow = {
   stage: string | null;
   progress: number;
   error: string | null;
-  kind: "video" | "demo";
+  kind: string;
   has_video: boolean;
   calibrated: boolean;
   half_time_s: number | null;
@@ -256,4 +256,45 @@ export type StatsSources = {
   football_data: FootballDataStatus;
   players: number;
   teams: number;
+};
+
+// ---------------------------------------------------------------- football-data.org views
+export type FbTeam = { id: number | null; name: string; short: string; tla: string; crest: string };
+
+export type FbMatch = {
+  id: number | null; date: string | null; status: string; matchday: number | null; stage: string; group: string;
+  home: FbTeam; away: FbTeam; score: [number | null, number | null]; half_time: [number | null, number | null];
+  winner: string | null; result?: string; competition?: { code: string; name: string; emblem: string };
+};
+
+export type Competition = {
+  code: string; name: string; emblem: string; type: string; area: string; season: string; matchday: number | null;
+  teams: number; live: number;
+};
+
+export type TableRow = {
+  position: number; team: FbTeam; played: number; won: number; draw: number; lost: number; points: number;
+  goals_for: number; goals_against: number; goal_difference: number | null; form: string[];
+};
+
+export type CompetitionDetail = Omit<Competition, "teams" | "live"> & {
+  tables: { group: string; stage: string; rows: TableRow[] }[];
+  rounds: { name: string; matches: FbMatch[] }[];
+  current_round: string | null;
+  not_in_plan: string[];
+};
+
+export type Standing = { competition: Omit<Competition, "teams" | "live">; group: string; row: TableRow; nearby: TableRow[] };
+
+export type TeamDetail = FbTeam & {
+  info: Record<string, string | number>;
+  competitions: Omit<Competition, "teams" | "live">[];
+  league: Standing | null;
+  standings: Standing[];
+  form: string[];
+  next: FbMatch | null;
+  live: FbMatch[];
+  results: FbMatch[];
+  fixtures: FbMatch[];
+  squad: { name: string; position: string; nationality: string; date_of_birth: string }[];
 };

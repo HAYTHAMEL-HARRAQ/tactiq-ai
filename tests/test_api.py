@@ -31,22 +31,21 @@ def wait(c, mid, timeout=120):
     raise TimeoutError
 
 
-def test_demo_end_to_end(client):
-    mid = client.post("/api/demo").json()["id"]
-    m = wait(client, mid)
-    assert m["status"] == "done", m["error"]
-    assert m["summary"]["headline"]
-    a = client.get(f"/api/matches/{mid}/analysis").json()
-    assert a["insights"] and a["match"]["networks"]
-    assert "high_intensity" in a["match"]["actions"]["teams"]["0"]
-    assert not any(k.startswith("_") for k in a["match"]["actions"])
-    pdf = client.get(f"/api/matches/{mid}/files/report.pdf")
-    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
-    assert client.get(f"/api/matches/{mid}/files/summary.txt").status_code == 404
-    assert b"root:" not in client.get(f"/api/matches/{mid}/files/../../etc/passwd").content
-    assert client.delete(f"/api/matches/{mid}").status_code == 204
-    assert client.get(f"/api/matches/{mid}").status_code == 404
+def test_demo_is_gone_and_old_demo_matches_are_removed(tmp_path, monkeypatch):
+    monkeypatch.setenv("TACTIQ_DATA", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("TACTIQ_WORKER", "external")
+    from tactiq.api import app as app_mod
+    from tactiq.api import db
 
+    db.reset()
+    with db.session() as s, s.begin():
+        s.add(db.Match(title="Demo match (simulated)", kind="demo", status="done"))
+        s.add(db.Match(title="Real match", kind="video", status="uploaded", video="a.mp4"))
+    with TestClient(app_mod.app) as c:
+        assert [m["title"] for m in c.get("/api/matches").json()] == ["Real match"]
+        assert c.post("/api/demo").status_code in (404, 405)
+    db.reset()
 
 def test_upload_needs_calibration(client, tmp_path, monkeypatch):
     from tactiq.vision import pitch_model

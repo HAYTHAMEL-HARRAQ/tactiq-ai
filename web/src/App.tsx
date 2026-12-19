@@ -5,6 +5,7 @@ import { Dashboard, Matches, Roadmap, Upload } from "./Dashboard";
 import { Icon } from "./Icons";
 import { MatchView } from "./MatchView";
 import { ServerStatus } from "./ServerStatus";
+import { ClubPage, CompetitionPage, GlobalSearch, TeamsHome } from "./Football";
 import { PlayerPage, StatsSearch, TeamPage } from "./Stats";
 import type { MatchRow } from "./types";
 
@@ -39,32 +40,28 @@ const NAV = [
   { href: "#/", label: "Overview", icon: Icon.overview, on: (h: string) => h === "#/" || h === "#" },
   { href: "#/matches", label: "Match Analysis", icon: Icon.match, on: (h: string) => /^#\/(matches|match\/|upload)/.test(h) },
   { href: "#/players", label: "Players", icon: Icon.players, on: (h: string) => h.startsWith("#/players") },
-  { href: "#/teams", label: "Teams", icon: Icon.teams, on: (h: string) => h.startsWith("#/teams") },
+  { href: "#/teams", label: "Teams", icon: Icon.teams, on: (h: string) => h.startsWith("#/teams") || h.startsWith("#/competitions") },
   { href: "#/analytics", label: "Analytics", icon: Icon.analytics, on: (h: string) => h.startsWith("#/analytics"), soon: true },
   { href: "#/projects", label: "Projects", icon: Icon.projects, on: (h: string) => h.startsWith("#/projects"), soon: true },
 ];
 
 export const App = () => {
   const hash = useHash();
-  const [query, setQuery] = useState("");
   const { rows, setRows, error } = useMatches();
   const calib = hash.match(/^#\/match\/(\d+)\/calibrate/);
   const match = hash.match(/^#\/match\/(\d+)/);
   const section = hash.match(/^#\/(analytics|projects)/)?.[1];
+  const comp = hash.match(/^#\/competitions\/([A-Za-z0-9]+)/);
   const stat = hash.match(/^#\/(players|teams)(?:\/([^/?]+))?/);
-
-  const search = (q: string) => {
-    setQuery(q);
-    if (q && !hash.startsWith("#/matches")) window.location.hash = "#/matches";
-  };
 
   let page;
   if (calib) page = <Calibrate id={Number(calib[1])} />;
   else if (match) page = <MatchView id={Number(match[1])} />;
   else if (hash.startsWith("#/upload")) page = <Upload />;
-  else if (hash.startsWith("#/matches")) page = <Matches rows={rows} setRows={setRows} error={error} query={query} />;
+  else if (hash.startsWith("#/matches")) page = <Matches rows={rows} setRows={setRows} error={error} query="" />;
   else if (stat?.[1] === "players") page = stat[2] ? <PlayerPage id={decodeURIComponent(stat[2])} /> : <StatsSearch key="players" kind="players" />;
-  else if (stat?.[1] === "teams") page = stat[2] ? <TeamPage id={decodeURIComponent(stat[2])} /> : <StatsSearch key="teams" kind="teams" />;
+  else if (stat?.[1] === "teams") page = !stat[2] ? <TeamsHome /> : /^\d+$/.test(stat[2]) ? <ClubPage id={Number(stat[2])} /> : <TeamPage id={decodeURIComponent(stat[2])} />;
+  else if (comp?.[1]) page = <CompetitionPage code={comp[1]} />;
   else if (section) page = <Roadmap section={section} rows={rows} />;
   else page = <Dashboard rows={rows} error={error} />;
 
@@ -92,10 +89,7 @@ export const App = () => {
       </aside>
       <div>
         <header className="topbar">
-          <label className="search">
-            <Icon.search />
-            <input type="search" placeholder="Search matches and teams" value={query} onChange={(e) => search(e.target.value)} aria-label="Search matches and teams" />
-          </label>
+          <GlobalSearch matches={rows} />
           <a className="btn primary" href="#/upload"><Icon.plus />Analyze new match</a>
         </header>
         <main className="app">

@@ -19,7 +19,6 @@ from . import db
 
 log = logging.getLogger(__name__)
 
-DEMO_SECONDS = 180
 
 # Light mode for small CPU hosts such as a free Hugging Face Space. Both are off unless set.
 #   TACTIQ_MAX_SECONDS  analyse only the first N seconds of an upload
@@ -134,8 +133,6 @@ def summary_of(result: dict) -> dict:
 def process(match_id: int) -> None:
     """Run one claimed match to the end and record the outcome."""
     from .. import pipeline
-    from ..analysis import match as match_mod
-    from ..report import pdf as pdf_mod
 
     with db.session() as s:
         m = s.get(db.Match, match_id)
@@ -158,50 +155,41 @@ def process(match_id: int) -> None:
     run = folder / "run"
     try:
         if kind == "demo":
-            from .. import synthetic
+            raise ValueError("the demo match has been removed")
+        if not video:
+            raise ValueError("no video uploaded")
+        pitch_weights = None
+        if not calibration:
+            from ..vision.pitch_model import default_pitch_weights
 
-            progress("simulating", 0.0)
-            sim = synthetic.simulate(seconds=DEMO_SECONDS)
-            synthetic.as_tracking_folder(sim, run)
-            progress("analysis", 0.0)
-            result = match_mod.analyse(run, names=names, half_time_s=half_time_s, **_score_args(score))
-            progress("report", 0.0)
-            pdf_mod.build(result, run / "report.pdf")
-        else:
-            if not video:
-                raise ValueError("no video uploaded")
-            pitch_weights = None
-            if not calibration:
-                from ..vision.pitch_model import default_pitch_weights
-
-                pitch_weights = default_pitch_weights()
-                if not pitch_weights:
-                    raise ValueError("calibrate the camera first: click at least 4 pitch landmarks on the first frame")
-            source, stride = folder / video, 1
-            target_fps, max_seconds = _env_float("TACTIQ_TARGET_FPS"), _env_float("TACTIQ_MAX_SECONDS")
-            max_width = _env_int("TACTIQ_MAX_WIDTH")
-            if target_fps or max_seconds or max_width:
-                progress("preparing", 0.0)
-                source, stride, _, scale = light_copy(source, folder / "light.mp4", target_fps, max_seconds, max_width)
-                if calibration:
-                    calibration = light_calibration(calibration, stride, scale)
-                if max_frames:
-                    max_frames = max(1, max_frames // stride)
-            if not calibration:
-                calibration = auto_pitch(source, pitch_weights, max_frames, progress)
-            cal_path = folder / "calibration.json"
-            cal_path.write_text(json.dumps(calibration))
-            result = pipeline.run(
-                source,
-                run,
-                calibration=cal_path,
-                cfg=vision_config(),
-                names=names,
-                half_time_s=half_time_s,
-                max_frames=max_frames,
-                **_score_args(score),
-                progress=progress,
-            )
+            pitch_weights = default_pitch_weights()
+            if not pitch_weights:
+                raise ValueError("calibrate the camera first: click at least 4 pitch landmarks on the first frame")
+        source, stride = folder / video, 1
+        target_fps, max_seconds = _env_float("TACTIQ_TARGET_FPS"), _env_float("TACTIQ_MAX_SECONDS")
+        max_width = _env_int("TACTIQ_MAX_WIDTH")
+        if target_fps or max_seconds or max_width:
+            progress("preparing", 0.0)
+            source, stride, _, scale = light_copy(source, folder / "light.mp4", target_fps, max_seconds, max_width)
+            if calibration:
+                calibration = light_calibration(calibration, stride, scale)
+            if max_frames:
+                max_frames = max(1, max_frames // stride)
+        if not calibration:
+            calibration = auto_pitch(source, pitch_weights, max_frames, progress)
+        cal_path = folder / "calibration.json"
+        cal_path.write_text(json.dumps(calibration))
+        result = pipeline.run(
+            source,
+            run,
+            calibration=cal_path,
+            cfg=vision_config(),
+            names=names,
+            half_time_s=half_time_s,
+            max_frames=max_frames,
+            **_score_args(score),
+            progress=progress,
+        )
         summary = {**summary_of(result), "processing_s": round(time.monotonic() - started, 1)}
         db.update(match_id, status="done", stage="done", progress=1.0, summary=summary, error=None)
     except Exception as e:  # the match is marked failed; the worker carries on

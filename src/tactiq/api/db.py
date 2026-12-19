@@ -47,7 +47,7 @@ class Match(Base):
     progress: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     video: Mapped[str | None] = mapped_column(String(300), nullable=True)  # file name inside the match folder
-    kind: Mapped[str] = mapped_column(String(20), default="video")  # "video" or "demo"
+    kind: Mapped[str] = mapped_column(String(20), default="video")  # "video" ("demo" rows from older versions are removed on start)
     half_time_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_frames: Mapped[int | None] = mapped_column(Integer, nullable=True)
     calibration: Mapped[dict | None] = mapped_column(JSON, nullable=True)

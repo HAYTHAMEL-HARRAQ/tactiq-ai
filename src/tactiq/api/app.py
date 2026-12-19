@@ -45,6 +45,7 @@ async def lifespan(app: FastAPI):
     from ..stats import footballdata
 
     db.engine()
+    _remove_demo_matches()
     stop = None
     if os.environ.get("TACTIQ_WORKER", "inline") == "inline":
         _, stop = worker.start_thread()
@@ -132,6 +133,41 @@ def stats_team(tid: str):
     return t
 
 
+@app.get("/api/football/competitions")
+def football_competitions():
+    from ..stats import football, footballdata
+
+    return {"competitions": football.competitions(footballdata.load(db.data_dir())),
+            "status": footballdata.status(db.data_dir())}
+
+
+@app.get("/api/football/competitions/{code}")
+def football_competition(code: str):
+    from ..stats import football, footballdata
+
+    c = football.competition(footballdata.load(db.data_dir()), code)
+    if c is None:
+        raise HTTPException(404, "no such competition in the football-data.org data")
+    return c
+
+
+@app.get("/api/football/teams/{team_id}")
+def football_team(team_id: int):
+    from ..stats import football, footballdata
+
+    t = football.team(footballdata.load(db.data_dir()), team_id)
+    if t is None:
+        raise HTTPException(404, "no such team in the football-data.org data")
+    return t
+
+
+@app.get("/api/football/search")
+def football_search(q: str = ""):
+    from ..stats import football, footballdata
+
+    return football.search(footballdata.load(db.data_dir()), q)
+
+
 @app.post("/api/stats/import")
 async def stats_import(files: list[UploadFile] = File(...)):
     got, total = [], 0
@@ -199,17 +235,6 @@ async def upload(
     return _get(match_id).public()
 
 
-@app.post("/api/demo", status_code=201)
-def demo():
-    """A simulated 3-minute match, analysed without any video: shows the dashboard in seconds."""
-    with db.session() as s, s.begin():
-        m = db.Match(title="Demo match (simulated)", kind="demo", status="queued", stage="queued")
-        s.add(m)
-        s.flush()
-        match_id = m.id
-    return _get(match_id).public()
-
-
 @app.get("/api/matches/{match_id}")
 def get_match(match_id: int):
     return _get(match_id).public()
@@ -246,6 +271,14 @@ def edit_match(match_id: int, body: MatchEdit):
             fields[k] = fields[k][:200 if k == "title" else 80]
     db.update(match_id, **fields)
     return _get(match_id).public()
+
+
+def _remove_demo_matches() -> None:
+    """The simulated demo match is gone from the app; clear any left in the database."""
+    with db.session() as s:
+        ids = s.scalars(select(db.Match.id).where(db.Match.kind == "demo")).all()
+    for match_id in ids:
+        _delete(match_id)
 
 
 def _delete(match_id: int) -> None:
