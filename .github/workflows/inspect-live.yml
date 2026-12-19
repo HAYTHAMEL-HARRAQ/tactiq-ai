@@ -1,0 +1,41 @@
+# Reads what the live server made for one match (public API only, no secrets) and keeps it as a
+# downloadable artifact, to check a result without opening the site. Run it by hand from the
+# Actions tab; leave match_id empty for the newest analysed match.
+name: Inspect a live match
+
+on:
+  workflow_dispatch:
+    inputs:
+      match_id:
+        description: "Match id (empty: the newest analysed match)"
+        required: false
+        default: ""
+
+env:
+  BASE: http://144.91.92.37:${{ vars.TACTIQ_PORT || '8100' }}
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the match and its files
+        env:
+          MATCH_ID: ${{ inputs.match_id }}
+        run: |
+          mkdir -p out
+          curl -fsS "$BASE/api/matches" -o out/matches.json
+          id="$MATCH_ID"
+          if [ -z "$id" ]; then id=$(jq -r '[.[] | select(.status=="done")][0].id' out/matches.json); fi
+          echo "match $id"
+          jq --argjson id "$id" '.[] | select(.id==$id)' out/matches.json
+          for f in summary.json ball.csv teams.csv pitch.csv annotated.mp4; do
+            curl -fsS "$BASE/api/matches/$id/files/$f" -o "out/$f" || echo "no $f"
+          done
+          jq '{frames, ball_detected_in_frames_pct, spare_balls_left_out, ball_track_restarts, flow_frames, calibration}' out/summary.json || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-match
+          path: out/
+          retention-days: 3
