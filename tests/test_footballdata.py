@@ -107,3 +107,12 @@ def test_client_waits_between_requests_and_out_a_429_without_leaking_the_token()
         assert isinstance(e, footballdata.NotInPlan)
     else:
         raise AssertionError("expected an error")
+
+
+def test_every_request_refused_points_at_the_token(tmp_path):
+    class Refuses:
+        def get(self, path, **params):
+            raise footballdata.NotInPlan(path)
+
+    res = footballdata.sync(tmp_path, competitions=["PL", "PD"], client=Refuses())
+    assert res["competitions"] == [] and "check that FOOTBALL_DATA_TOKEN" in res["errors"][0]

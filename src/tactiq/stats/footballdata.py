@@ -101,6 +101,7 @@ def sync(data_dir: Path, tok: str | None = None, competitions: list[str] = FREE,
         raise RuntimeError(f"{TOKEN_ENV} is not set")
     c = client or Client(tok)
     out: dict[str, Any] = {"fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "competitions": [], "errors": []}
+    refused = 0
     for code in competitions:
         comp: dict[str, Any] = {"code": code, "not_in_plan": []}
         for key, path, params in (
@@ -122,6 +123,10 @@ def sync(data_dir: Path, tok: str | None = None, competitions: list[str] = FREE,
             comp[key] = d.get(key)
         if comp.get("competition"):
             out["competitions"].append(comp)
+        elif len(comp["not_in_plan"]) == 4:
+            refused += 1
+    if refused == len(competitions) and competitions:
+        out["errors"].insert(0, f"football-data.org refused every request: check that {TOKEN_ENV} holds the right token")
     path = cache_path(data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
