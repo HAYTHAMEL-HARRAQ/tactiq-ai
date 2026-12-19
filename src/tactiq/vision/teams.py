@@ -51,11 +51,34 @@ def on_pitch(frame: np.ndarray, xyxy: np.ndarray, min_grass: float = 0.3) -> np.
     return keep
 
 
+def overlapping(xyxy: np.ndarray, band=(0.15, 0.5)) -> np.ndarray:
+    """True for boxes whose shirt band is partly covered by another person's box: the colour of
+    such a crop mixes two kits, so it is left out of the team split."""
+    b = np.asarray(xyxy, float).reshape(-1, 4)
+    out = np.zeros(len(b), bool)
+    if len(b) < 2:
+        return out
+    h = b[:, 3] - b[:, 1]
+    w = b[:, 2] - b[:, 0]
+    tx1, tx2 = b[:, 0] + w / 4, b[:, 2] - w / 4
+    ty1, ty2 = b[:, 1] + band[0] * h, b[:, 1] + band[1] * h
+    area = np.maximum((tx2 - tx1) * (ty2 - ty1), 1e-6)
+    for i in range(len(b)):
+        ix = np.clip(np.minimum(tx2[i], b[:, 2]) - np.maximum(tx1[i], b[:, 0]), 0, None)
+        iy = np.clip(np.minimum(ty2[i], b[:, 3]) - np.maximum(ty1[i], b[:, 1]), 0, None)
+        cover = ix * iy / area[i]
+        cover[i] = 0
+        out[i] = cover.max() > 0.15
+    return out
+
+
 def torso_colour(frame: np.ndarray, xyxy: np.ndarray) -> np.ndarray | None:
-    """Mean Lab colour of a player's shirt, ignoring pitch-green pixels.
+    """Main Lab colour of a player's shirt, ignoring pitch-green pixels.
 
     Takes the band from 15% to 50% of the box height and the middle half of its width,
-    where the shirt is in a broadcast shot; returns None when too little is left.
+    where the shirt is in a broadcast shot. The median colour, not the mean, so the number,
+    skin and shadows pull it less (tried on a broadcast clip: the median beat the mean, and the
+    bigger of two k-means colour groups did worse than both). Returns None when too little is left.
     """
     import cv2
 
@@ -73,7 +96,7 @@ def torso_colour(frame: np.ndarray, xyxy: np.ndarray) -> np.ndarray | None:
     keep = lab[~grass]
     if len(keep) < 8:
         return None
-    return keep.mean(axis=0)
+    return np.median(keep, axis=0)
 
 
 class KMeans:
@@ -130,6 +153,9 @@ class TeamClassifier:
     clusters are used (`clusters=2`): a third would only cut one team in two.
     """
 
+    # lightness counts for less than hue: shade and floodlights change L far more than the kit does
+    WEIGHT = np.array([0.6, 1.0, 1.0])
+
     def __init__(self, seed: int = 0, clusters: int = 3):
         self.seed = seed
         self.clusters = clusters
@@ -137,7 +163,7 @@ class TeamClassifier:
         self.team_of_cluster: dict[int, int] = {}
 
     def fit(self, colours: np.ndarray) -> TeamClassifier:
-        colours = np.asarray(colours, float)
+        colours = np.asarray(colours, float) * self.WEIGHT
         k = self.clusters if len(colours) >= 30 else 2
         self.model = KMeans(n_clusters=k, n_init=10, random_state=self.seed).fit(colours)
         sizes = np.bincount(self.model.labels_, minlength=k)
@@ -150,7 +176,7 @@ class TeamClassifier:
     def predict(self, colours: np.ndarray) -> np.ndarray:
         if self.model is None:
             raise RuntimeError("fit the classifier first")
-        clusters = self.model.predict(np.asarray(colours, float))
+        clusters = self.model.predict(np.asarray(colours, float) * self.WEIGHT)
         return np.array([self.team_of_cluster.get(int(c), 2) for c in clusters])
 
 
@@ -161,7 +187,7 @@ class TeamClassifier:
             return {}
         out = {}
         for cluster, team in self.team_of_cluster.items():
-            out[team] = lab_to_hex(self.model.cluster_centers_[cluster])
+            out[team] = lab_to_hex(self.model.cluster_centers_[cluster] / self.WEIGHT)
         return out
 
 

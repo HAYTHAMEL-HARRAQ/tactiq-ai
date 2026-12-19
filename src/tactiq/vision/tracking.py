@@ -47,7 +47,7 @@ import numpy as np
 from . import detectors
 from .ball import BallPicker
 from .ball import on_pitch as ball_on_pitch
-from .teams import TeamClassifier, on_pitch, torso_colour
+from .teams import TeamClassifier, on_pitch, overlapping, torso_colour
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ class VisionConfig:
     weights: str | None = None  # Ultralytics weights; None = $TACTIQ_WEIGHTS, models/best.pt or yolo11n.pt
     imgsz: int = 1280  # players are small in a wide shot, so keep the full width
     conf: float = 0.1  # ByteTrack uses the low-confidence boxes in its second pass
-    track_thresh: float = 0.4  # confidence needed to start a new track
+    track_thresh: float = 0.3  # confidence needed to start a new track (lower ones still extend tracks)
     device: str = "cpu"
     warmup_frames: int = 30  # frames of shirt colours collected before fitting the team model
     stacked: bool = True  # the exported video gets the 2D pitch under the broadcast (else a small map in the corner)
@@ -208,6 +208,12 @@ def track(
     votes: dict[int, Counter] = defaultdict(Counter)
     track_colours: dict[int, list] = defaultdict(list)
     refit_at = 20
+    # a track whose shirt colour turns to the other team for a second or more has swapped
+    # identity with another player (two tracks crossing): from there it continues under a new id
+    out_id: dict[int, int] = {}
+    next_split = 0
+    recent: dict[int, deque] = defaultdict(lambda: deque(maxlen=max(5, int(round(fps)))))
+    splits = 0
     keeper_votes: Counter = Counter()
     seen: Counter = Counter()
     rows: list[tuple] = []
@@ -277,6 +283,8 @@ def track(
         people = people[people.tracker_id >= 0] if people.tracker_id is not None else people
         if id_base and people.tracker_id is not None and len(people):
             people.tracker_id = people.tracker_id + id_base
+        if people.tracker_id is not None and len(people):
+            people.tracker_id = np.array([out_id.get(int(t), int(t)) for t in people.tracker_id])
 
         # goalkeepers wear their own colours, so they stay out of the team split
         keeper = (
@@ -284,7 +292,8 @@ def track(
             if people.class_id is not None
             else np.zeros(len(people), bool)
         )
-        colours = [None if k else torso_colour(frame, bb) for bb, k in zip(people.xyxy, keeper, strict=True)]
+        covered = overlapping(people.xyxy)
+        colours = [None if k or c else torso_colour(frame, bb) for bb, k, c in zip(people.xyxy, keeper, covered, strict=True)]
         for c, tid in zip(colours, people.tracker_id, strict=True):
             if c is not None and len(track_colours[int(tid)]) < 60:
                 track_colours[int(tid)].append(c)
@@ -303,7 +312,25 @@ def track(
             ok = [i for i, c in enumerate(colours) if c is not None]
             if ok:
                 for i, t in zip(ok, teams.predict(np.array([colours[i] for i in ok])), strict=True):
-                    votes[int(people.tracker_id[i])][int(t)] += 1
+                    tid, t = int(people.tracker_id[i]), int(t)
+                    v, r = votes[tid], recent[tid]
+                    r.append(t)
+                    mine = max(v, key=v.get) if v else None
+                    if (mine in (0, 1) and t in (0, 1) and t != mine and v[mine] >= 10 and len(r) == r.maxlen
+                            and sum(x == t for x in r) >= 0.8 * len(r)):
+                        # a swap: the rest of this track is someone else
+                        next_split += 1
+                        new = 10_000_000 + next_split
+                        src = [k for k, val in out_id.items() if val == tid]
+                        for k in src or [tid]:
+                            out_id[k] = new
+                        people.tracker_id[i] = new
+                        votes[new] = Counter(r)
+                        recent[new] = deque(r, maxlen=r.maxlen)
+                        track_colours[new] = track_colours[tid][-len(r):]
+                        splits += 1
+                        continue
+                    v[t] += 1
 
         team_now = np.array([_majority(votes.get(int(t))) for t in people.tracker_id], dtype=int)
         for box, tid, conf, k in zip(people.xyxy, people.tracker_id, people.confidence, keeper, strict=True):
@@ -394,6 +421,10 @@ def track(
         votes = defaultdict(Counter)
         for tid, cols in track_colours.items():
             votes[tid].update(int(t) for t in teams.predict(np.array(cols)))
+    # how often a frame's shirt colour disagrees with its track's team: wrong-team frames, or ID swaps
+    tot = sum(sum(v.values()) for v in votes.values())
+    off = sum(sum(v.values()) - max(v.values()) for v in votes.values() if v)
+    team_disagreement = round(100 * off / tot, 1) if tot else None
     write_mot(rows, out / "tracks.txt")
     team_rows = [(tid, _majority(votes.get(tid)), seen[tid]) for tid in sorted(seen)]
     role = {tid: "goalkeeper" if keeper_votes[tid] > seen[tid] / 2 else "player" for tid in seen}
@@ -423,7 +454,10 @@ def track(
         "ball_detected_in_frames_pct": round(100 * ball_frames / max(n, 1), 1),
         "referee_boxes_left_out": referee_boxes,
         "spare_balls_left_out": spare_balls,
+        "team_disagreement_pct": team_disagreement,
+        "tracks_split_after_id_swap": splits,
         "ball_track_restarts": picker.switches,
+        "still_balls_dropped": picker.dropped_still,
         **(flow.summary() if flow is not None else {}),
         "kit_colours": {str(k): v for k, v in teams.kit_hex().items()},
         "goalkeeper_tracks": sorted(t for t, r in role.items() if r == "goalkeeper"),

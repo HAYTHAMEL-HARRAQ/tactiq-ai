@@ -179,9 +179,16 @@ class HybridDetector:
     On broadcast footage the football model trained on the 12-class dataset finds two or three
     of the fourteen people in a wide shot, while a stock YOLO11s finds nearly all of them. So
     every person comes from YOLO11s; a referee or goalkeeper box from your model that overlaps
-    a person gives that person its role; and the ball is the more confident of your model's ball
-    and COCO's sports ball. Teams are still split by shirt colour, with a third colour group for
-    referees that your model missed."""
+    a person gives that person its role; and every ball either model sees is passed on (the same
+    ball seen by both counts once), so the tracker's one-match-ball step can choose between the
+    match ball and spare balls instead of taking the most confident one. Teams are still split by
+    shirt colour, with a third colour group for referees that your model missed.
+
+    Thresholds per class: people from 0.1, but a new track needs 0.3 (ByteTrack keeps a missed player going with its
+    low-score pass, and the pitch mask drops people off the pitch), a referee or goalkeeper role
+    from 0.3, the ball from 0.1 (it is small and blurred)."""
+
+    PEOPLE_CONF, ROLE_CONF, BALL_CONF, MAX_BALLS = 0.1, 0.3, 0.1, 6
 
     name = "hybrid"
 
@@ -189,11 +196,11 @@ class HybridDetector:
         from pathlib import Path
 
         people = people or next((w for w in PEOPLE_WEIGHTS if Path(w).exists()), PEOPLE_WEIGHTS[-1])
-        self.people = UltralyticsDetector(people, imgsz=imgsz, conf=max(conf, 0.15), device=device)
+        self.people = UltralyticsDetector(people, imgsz=imgsz, conf=min(conf, self.BALL_CONF), device=device)
         own = own or default_weights()
         self.own = None
         if own and Path(own).exists() and not str(own).endswith(".onnx"):
-            self.own = UltralyticsDetector(own, imgsz=imgsz, conf=conf, device=device)
+            self.own = UltralyticsDetector(own, imgsz=imgsz, conf=min(conf, self.BALL_CONF), device=device)
         self.weights = f"{people} + {own if self.own else 'none'}"
         self.kinds: dict = {}  # no role classes the whole time: three colour groups in the team split
         self.labels_seen: Counter = Counter()
@@ -201,26 +208,32 @@ class HybridDetector:
 
     def __call__(self, frame: np.ndarray) -> Boxes:
         a = self.people(frame)
-        people = a.kind == PLAYER
+        people = (a.kind == PLAYER) & (a.confidence >= self.PEOPLE_CONF)
         xyxy, conf = a.xyxy[people], a.confidence[people]
         kind = np.full(len(xyxy), PLAYER)
-        balls = [(a.xyxy[i], a.confidence[i]) for i in np.flatnonzero(a.kind == BALL)]
+        balls = [(a.xyxy[i], a.confidence[i]) for i in np.flatnonzero((a.kind == BALL) & (a.confidence >= self.BALL_CONF))]
         if self.own is not None:
             b = self.own(frame)
-            roles = np.isin(b.kind, [REFEREE, GOALKEEPER])
+            roles = np.isin(b.kind, [REFEREE, GOALKEEPER]) & (b.confidence >= self.ROLE_CONF)
             if roles.any() and len(xyxy):
                 iou = _iou(xyxy, b.xyxy[roles])
                 best = iou.argmax(axis=1)
                 hit = iou.max(axis=1) >= 0.5
                 kind[hit] = b.kind[roles][best[hit]]
-            balls += [(b.xyxy[i], b.confidence[i]) for i in np.flatnonzero(b.kind == BALL)]
+            balls += [(b.xyxy[i], b.confidence[i]) for i in np.flatnonzero((b.kind == BALL) & (b.confidence >= self.BALL_CONF))]
         labels = [KINDS[k] for k in kind]
-        if balls:
-            bx, bc = max(balls, key=lambda t: t[1])
-            xyxy = np.vstack([xyxy.reshape(-1, 4), bx[None]])
-            conf = np.r_[conf, bc]
-            kind = np.r_[kind, BALL]
-            labels.append("ball")
+        kept: list = []
+        for bx, bc in sorted(balls, key=lambda t: -t[1]):  # one box per ball, most confident first
+            if len(kept) >= self.MAX_BALLS:
+                break
+            if kept and _iou(np.asarray(bx, float)[None], np.array([k[0] for k in kept], float)).max() > 0.2:
+                continue
+            kept.append((bx, bc))
+        if kept:
+            xyxy = np.vstack([xyxy.reshape(-1, 4)] + [np.asarray(k[0], float)[None] for k in kept])
+            conf = np.r_[conf, [k[1] for k in kept]]
+            kind = np.r_[kind, [BALL] * len(kept)]
+            labels += ["ball"] * len(kept)
         self.labels_seen.update(labels)
         return Boxes(xyxy.reshape(-1, 4), np.asarray(conf, float), np.asarray(kind, int), labels)
 
