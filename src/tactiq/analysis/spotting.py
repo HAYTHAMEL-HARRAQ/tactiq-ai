@@ -29,6 +29,12 @@ FPS = 10.0  # the model's clock
 L, W = 105.0, 68.0
 NEAR = 3  # nearest players per team described around the ball
 MODEL_PATH = "models/ball_actions.pt"
+# the classes the first model (Dec 19, trained on 6 matches) spots well enough to show: on unseen
+# matches with broadcast-like tracking, mAP@5s Pass 0.42, Drive 0.39, Throw In 0.31, Cross 0.22,
+# Shot 0.22. Headers, blocks, tackles and free kicks scored under 0.1 and goals had 3 test events,
+# so they stay off until there is more data ($TACTIQ_ALL_BALL_ACTIONS=1 turns them on). Goals
+# come from the rule: the ball crossing the goal line between the posts.
+SHOWN = ("Pass", "Drive", "Throw In", "Cross", "Shot")
 N_FEATURES = 13 + 2 * (2 + 3 * NEAR + 4)
 
 
@@ -199,8 +205,13 @@ class ActionModel:
             return []
         frames, players, b = resample(pos, ball, fps)
         sc = self.scores(features(players, b))
+        import os
+
+        shown = set(LABELS) if os.environ.get("TACTIQ_ALL_BALL_ACTIONS") == "1" else set(SHOWN)
         out = []
         for i, c, s in peaks(sc, self.thresholds):
+            if LABELS[c] not in shown:
+                continue
             team = None
             if np.isfinite(b[i]).all() and len(players[i]):
                 d = np.hypot(players[i][:, 0] - b[i, 0], players[i][:, 1] - b[i, 1])

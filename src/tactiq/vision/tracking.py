@@ -207,6 +207,8 @@ def track(
     warm: list[np.ndarray] = []
     votes: dict[int, Counter] = defaultdict(Counter)
     track_colours: dict[int, list] = defaultdict(list)
+    colour_seen: Counter = Counter()
+    sample_rng = np.random.default_rng(0)
     refit_at = 20
     # a track whose shirt colour turns to the other team for a second or more has swapped
     # identity with another player (two tracks crossing): from there it continues under a new id
@@ -214,6 +216,7 @@ def track(
     next_split = 0
     recent: dict[int, deque] = defaultdict(lambda: deque(maxlen=max(5, int(round(fps)))))
     splits = 0
+    split_on = os.environ.get("TACTIQ_ID_SPLIT", "1") != "0"
     keeper_votes: Counter = Counter()
     seen: Counter = Counter()
     rows: list[tuple] = []
@@ -294,9 +297,19 @@ def track(
         )
         covered = overlapping(people.xyxy)
         colours = [None if k or c else torso_colour(frame, bb) for bb, k, c in zip(people.xyxy, keeper, covered, strict=True)]
+        # a sample of each track's shirt colours over its whole life (not only its first frames),
+        # so the final vote sees all of it
         for c, tid in zip(colours, people.tracker_id, strict=True):
-            if c is not None and len(track_colours[int(tid)]) < 60:
-                track_colours[int(tid)].append(c)
+            if c is None:
+                continue
+            tc = track_colours[int(tid)]
+            colour_seen[int(tid)] += 1
+            if len(tc) < 200:
+                tc.append(c)
+            else:
+                j = int(sample_rng.integers(colour_seen[int(tid)]))
+                if j < 200:
+                    tc[j] = c
         if len(warm) < 6000:
             warm.extend(c for c in colours if c is not None)
         # fit the shirt colours early for the video, then again as more players are seen: a fit
@@ -316,7 +329,7 @@ def track(
                     v, r = votes[tid], recent[tid]
                     r.append(t)
                     mine = max(v, key=v.get) if v else None
-                    if (mine in (0, 1) and t in (0, 1) and t != mine and v[mine] >= 10 and len(r) == r.maxlen
+                    if (split_on and mine in (0, 1) and t in (0, 1) and t != mine and v[mine] >= 2 * r.maxlen and len(r) == r.maxlen
                             and sum(x == t for x in r) >= 0.8 * len(r)):
                         # a swap: the rest of this track is someone else
                         next_split += 1
@@ -327,7 +340,7 @@ def track(
                         people.tracker_id[i] = new
                         votes[new] = Counter(r)
                         recent[new] = deque(r, maxlen=r.maxlen)
-                        track_colours[new] = track_colours[tid][-len(r):]
+                        track_colours[new] = []  # only colours seen after the swap
                         splits += 1
                         continue
                     v[t] += 1

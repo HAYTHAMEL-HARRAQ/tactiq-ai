@@ -514,10 +514,13 @@ def live_json(
             continue
         add(p["end_frame"], int(p["team"]), "Possession", f"{p['players']} player{'s' if p['players'] != 1 else ''}, "
             f"ended {p['end_reason']}" + (", dangerous" if p.get("dangerous") else ""), players=p["players"], dangerous=bool(p.get("dangerous")))
-    for e in spotted or []:  # the action model: crosses, headers, tackles, blocks, restarts and goals
-        if e["label"] in ("Pass", "Drive", "Shot") or not lo <= int(e["frame"]) <= hi:  # model shots come in with the shots above
+    model_kind = {"Pass": "Spotted pass", "Drive": "Carry", "Throw In": "Throw-in", "High Pass": "High pass",
+                  "Ball Player Block": "Block", "Player Successful Tackle": "Tackle", "Free Kick": "Free kick"}
+    for e in spotted or []:  # the action model; its shots come in with the shots above
+        if e["label"] == "Shot" or not lo <= int(e["frame"]) <= hi:
             continue
-        add(e["frame"], e.get("team"), e["label"], f"spotted by the action model ({round(100 * e['score'])}%)", source="model")
+        add(e["frame"], e.get("team"), model_kind.get(e["label"], e["label"]),
+            f"spotted by the action model ({round(100 * e['score'])}%)", source="model")
     covered = PASS_EVENTS | {"regain", "high_regain"}  # these come in above as recoveries
     for e in events or []:
         if e.get("type") in covered or e.get("frame") is None:
