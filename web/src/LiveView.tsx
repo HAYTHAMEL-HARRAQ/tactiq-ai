@@ -102,7 +102,7 @@ const SHOT_NOTE: Record<string, [string, string]> = {
   wide: ["", ""],
 };
 
-export const LiveView = ({ live, video, names, match }: { live: Live; video?: string; names: [string, string]; match: Segment }) => {
+export const LiveView = ({ live, video, names, match, hasSound }: { live: Live; video?: string; names: [string, string]; match: Segment; hasSound?: boolean | null }) => {
   const ref = useRef<HTMLVideoElement>(null);
   const [t, setT] = useState(0); // seconds into the analysed clip
   const [playing, setPlaying] = useState(false);
@@ -110,6 +110,17 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
   const [tilt, setTilt] = useState(false);
   const [trails, setTrails] = useState(true);
   const [muted, setMuted] = useState(false);
+  // set on the element itself, from the click: React does not keep the muted property in step,
+  // and a browser unmutes only from a click
+  const soundToggle = () => {
+    const v = ref.current;
+    const next = !muted;
+    if (v) {
+      v.muted = next;
+      if (!next && v.volume === 0) v.volume = 1;
+    }
+    setMuted(next);
+  };
   const [picked, setPicked] = useState<number | null>(null);
   const [layers, setLayers] = useState({ lines: true, shadows: true, lanes: true, carrier: true });
   const flip = (k: keyof typeof layers) => setLayers((v) => ({ ...v, [k]: !v[k] }));
@@ -281,8 +292,10 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
       <div className="stack live-pair">
         {video && (
           <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-            <div className="live-head"><span><span className="dot" />Match video · tracking</span><span className="row" style={{ gap: 8 }}><button className="btn small" onClick={() => setMuted((m) => !m)} aria-pressed={!muted}>{muted ? "Sound off" : "Sound on"}</button><span className="mono">{clock(t)} / {clock(total)}</span></span></div>
-            <video ref={ref} src={video} playsInline muted={muted} onClick={toggle}
+            <div className="live-head"><span><span className="dot" />Match video · tracking</span><span className="row" style={{ gap: 8 }}>{hasSound === false
+                ? <span className="muted" title="This match was analysed before videos kept their sound">No sound in this video: run it again to add it</span>
+                : <button className="btn small" onClick={soundToggle} aria-pressed={!muted}>{muted ? "Sound off" : "Sound on"}</button>}<span className="mono">{clock(t)} / {clock(total)}</span></span></div>
+            <video ref={ref} src={video} playsInline onClick={toggle}
               onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
               onSeeked={(e) => setT(e.currentTarget.currentTime - offset)}
               onTimeUpdate={(e) => { if (!playing) setT(e.currentTarget.currentTime - offset); }} />

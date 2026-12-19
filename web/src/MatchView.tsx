@@ -23,6 +23,11 @@ export const MatchView = ({ id }: { id: number }) => {
   const [data, setData] = useState<Analysis | null>(null);
   const [tab, setTab] = useState<Tab>("Overview");
   const [error, setError] = useState<string | null>(null);
+  const [hasSound, setHasSound] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (row?.status !== "done") return;
+    api.sound(id).then((r) => setHasSound(r.sound)).catch(() => setHasSound(null));
+  }, [id, row?.status]);
 
   useEffect(() => {
     let alive = true;
@@ -79,7 +84,7 @@ export const MatchView = ({ id }: { id: number }) => {
         </div>
       </div>
       {live ? (
-        <LiveView live={live} names={names} match={data.match} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} />
+        <LiveView live={live} names={names} match={data.match} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} hasSound={hasSound} />
       ) : (
         <div className="card row" style={{ justifyContent: "space-between" }}>
           <p className="muted" style={{ margin: 0 }}>This match was analysed before the synced video and pitch view existed. Run it again to get it.</p>

@@ -37,6 +37,7 @@ export const api = {
     fetch(`${BASE}/api/matches/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(json<MatchRow>),
   remove: (id: number) => fetch(`${BASE}/api/matches/${id}`, { method: "DELETE" }),
   process: (id: number) => fetch(`${BASE}/api/matches/${id}/process`, { method: "POST" }).then(json<MatchRow>),
+  sound: (id: number) => fetch(`${BASE}/api/matches/${id}/sound`).then(json<{ sound: boolean | null }>),
   stop: (id: number) => fetch(`${BASE}/api/matches/${id}/stop`, { method: "POST" }).then(json<MatchRow>),
   analysis: (id: number) => fetch(`${BASE}/api/matches/${id}/analysis`).then(json<Analysis>),
   health: () => fetch(BASE + "/api/health", { cache: "no-store" }).then(json<{ ok: boolean; auto_pitch?: boolean }>),

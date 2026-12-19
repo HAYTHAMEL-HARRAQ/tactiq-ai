@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -460,6 +461,26 @@ def analysis(match_id: int):
     if not path.exists():
         raise HTTPException(404, "not analysed yet")
     return JSONResponse(json.loads(path.read_text()))
+
+
+_SOUND: dict = {}
+
+
+@app.get("/api/matches/{match_id}/sound")
+def sound(match_id: int):
+    """Whether the analysed video has a sound track (analyses made before Dec 19, 2026 have none)."""
+    path = _run_folder(_get(match_id)) / "annotated.mp4"
+    if not path.exists():
+        return {"sound": None}
+    key = (str(path), path.stat().st_mtime)
+    if key not in _SOUND:
+        ffprobe = shutil.which("ffprobe")
+        if not ffprobe:
+            return {"sound": None}
+        r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
+                           capture_output=True, check=False, timeout=30)
+        _SOUND[key] = bool(r.stdout.strip()) if r.returncode == 0 else None
+    return {"sound": _SOUND[key]}
 
 
 @app.get("/api/matches/{match_id}/files/{name}")
