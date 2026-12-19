@@ -166,6 +166,7 @@ class CameraTrack:
     keyframes: list[Keyframe] = field(default_factory=list)
     image_size: tuple[int, int] = (1920, 1080)
     shots: list = field(default_factory=list)  # shots.Shot
+    flow: dict = field(default_factory=dict, repr=False, compare=False)  # frame -> homography from optical flow
     _by_shot: dict | None = field(default=None, repr=False, compare=False)
 
     def _shot_keyframes(self, i: int) -> list[Keyframe]:
@@ -225,7 +226,14 @@ class CameraTrack:
         """The camera at any frame. Between two keyframes, the pitch positions of a grid of
         image points move in a straight line from one homography to the next, and the
         homography is refitted on them; this follows a pan or a zoom. None for a frame outside
-        the wide shots of a video with a shot list."""
+        the wide shots of a video with a shot list. Where optical flow followed the camera
+        (`flow.CameraFlow`), its homography is used instead."""
+        if frame in self.flow:
+            return self.flow[frame]
+        return self.homography_at_interp(frame)
+
+    def homography_at_interp(self, frame: int) -> np.ndarray | None:
+        """The keyframe interpolation alone (see `homography_at`)."""
         ks = self.keyframes
         if not ks:
             raise ValueError("no keyframes")

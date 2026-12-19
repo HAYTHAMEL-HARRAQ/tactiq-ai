@@ -500,3 +500,8 @@ table.league tr.me td { background: rgba(34, 211, 127, 0.09); }
 .no-view span { max-width: 380px; color: var(--muted); font-size: var(--t-sm); line-height: 1.5; }
 .shot-band { position: absolute; top: 0; bottom: 0; background: rgba(138, 148, 166, 0.35); pointer-events: auto; }
 .shot-band.replay { background: repeating-linear-gradient(135deg, rgba(250, 204, 21, 0.35) 0 4px, transparent 4px 8px); }
+
+.tac-readout { position: absolute; right: var(--s5); bottom: var(--s4); display: flex; flex-direction: column; align-items: flex-end; gap: 3px; pointer-events: none; }
+.tac-readout span { background: rgba(10, 14, 20, 0.72); color: #fff; font-size: 12px; padding: 3px 8px; border-radius: 6px; width: fit-content; }
+.btn.small.on { background: var(--accent, #2563eb); color: #fff; border-color: transparent; }
+@media (max-width: 720px) { .tac-readout { position: static; align-items: flex-start; padding-top: var(--s2); } }

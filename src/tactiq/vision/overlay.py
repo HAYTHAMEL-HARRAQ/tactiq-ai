@@ -400,6 +400,13 @@ def _team_totals(phys: list[dict]) -> dict:
 PASS_EVENTS = {"progressive_pass", "long_pass"}  # already in the log as passes
 
 
+def _attacks_right(p: pd.DataFrame, team: int) -> bool:
+    out = p[p["team"].isin([0, 1])]
+    t = out.loc[out["team"] == team, "x"].mean()
+    o = out.loc[out["team"] != team, "x"].mean()
+    return bool(t < o) if np.isfinite(t) and np.isfinite(o) else team == 0
+
+
 def live_json(
     pos: pd.DataFrame,
     ball: pd.DataFrame | None,
@@ -409,6 +416,7 @@ def live_json(
     out_fps: float | None = None,
     actions: dict | None = None,
     shots: list[dict] | None = None,
+    keepers: list[int] | None = None,
 ) -> dict:
     """The synced match view: positions as the camera sees them (not mirrored by half), a few
     times a second, with the event log on the same clock.
@@ -427,8 +435,10 @@ def live_json(
     keep = seen[seen >= max(3, fps / 2)].index  # half a second or more: drops flickers
     p = pos[pos["track_id"].isin(keep)]
     team = p.groupby("track_id")["team"].agg(lambda s: int(s.mode().iat[0]))
-    tracks = [{"id": int(t), "team": int(team[t])} for t in sorted(team.index)]
+    gk = {int(k) for k in keepers or []}
+    tracks = [{"id": int(t), "team": int(team[t]), **({"keeper": True} if int(t) in gk else {})} for t in sorted(team.index)]
     index = {t["id"]: i for i, t in enumerate(tracks)}
+    attack_right = {str(t): _attacks_right(p, t) for t in (0, 1)}
     idx = list(range(lo, hi + 1, step))
     by = {f: g for f, g in p[p["frame"].isin(idx)].groupby("frame")}
     b = ball.drop_duplicates("frame").set_index("frame")[["x", "y"]].astype(float) if ball is not None and len(ball) else None
@@ -465,7 +475,7 @@ def live_json(
             o = overtook.get(f)
             if o:
                 near = o.get("nearest_opponent_m")
-                text += f", {o['overtaken']} opponent{'s' if o['overtaken'] != 1 else ''} overtaken"
+                text += f", packing {o['overtaken']} (opponent{'s' if o['overtaken'] != 1 else ''} taken out)"
                 text += f", nearest {near:.0f} m away" if isinstance(near, (int, float)) else ""
             kind = "Pass"
         else:
@@ -524,5 +534,8 @@ def live_json(
         "hull": hull,
         # camera shots of the whole video (frames counted from 1): the page dims the 2D pitch
         # outside the wide ones and says why
+        # which way each team attacks in this clip, as the camera sees it: the defensive lines,
+        # cover shadows and passing lanes on the page are drawn from it
+        "attack_right": attack_right,
         "shots": [{"start": int(x["start"]), "end": int(x["end"]), "kind": x["kind"]} for x in shots or []],
     }

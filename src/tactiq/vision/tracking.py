@@ -45,10 +45,13 @@ from pathlib import Path
 import numpy as np
 
 from . import detectors
+from .ball import BallPicker
+from .ball import on_pitch as ball_on_pitch
 from .teams import TeamClassifier, on_pitch, torso_colour
 
 log = logging.getLogger(__name__)
 
+LENGTH_M = 105.0
 TEAM_COLOURS = ("#3f9be8", "#ee7333", "#a3a3a3")  # team 0, team 1, unassigned
 
 
@@ -189,6 +192,14 @@ def track(
              "replay": "Replay: not counted", "wide": "No tactical view: pitch not found"}
     ball_rows: list[tuple] = []
     ball_px: list[tuple] = []
+    flow = None
+    if pitch is not None and os.environ.get("TACTIQ_FLOW", "1") != "0":
+        from .flow import CameraFlow
+
+        flow = CameraFlow(pitch)
+    picker = BallPicker(fps)  # in metres, when the camera is known
+    picker_px = None  # in pixels, when it isn't
+    spare_balls = 0
 
     # a model with its own referee and goalkeeper classes keeps them out of the split: 2 clusters
     has_roles = {detectors.REFEREE, detectors.GOALKEEPER} <= set(getattr(detector, "kinds", {}).values())
@@ -229,7 +240,14 @@ def track(
             tracker = ByteTrackTracker(frame_rate=fps, track_activation_threshold=cfg.track_thresh)
             id_base = 100000 * shot_starts[n]
             trail.clear()
+            picker.reset()
+            if picker_px is not None:
+                picker_px.reset()
+            if flow is not None:
+                flow.reset()
         if pitch is not None and shot_list and not pitch.tactical(n):
+            if flow is not None:
+                flow.reset()
             if video:
                 si = pitch.shot_index(n)
                 note = notes.get(shot_list[si].kind if si >= 0 else "other", notes["other"])
@@ -239,6 +257,9 @@ def track(
         if labels is not None:
             labels.add(n, frame, boxes)
         referee_boxes += int((boxes.kind == detectors.REFEREE).sum())
+        on = boxes[np.isin(boxes.kind, [detectors.PLAYER, detectors.GOALKEEPER, detectors.REFEREE])]
+        if flow is not None:  # follow the pan or zoom since the last frame, people masked out
+            flow.step(frame, n, on.xyxy)
         on = boxes[np.isin(boxes.kind, [detectors.PLAYER, detectors.GOALKEEPER])]
         people = sv.Detections(xyxy=on.xyxy.reshape(-1, 4), confidence=on.confidence, class_id=on.kind)
         keep = on_pitch(frame, people.xyxy, cfg.min_grass)
@@ -297,17 +318,32 @@ def track(
             feet_m = np.asarray(got, float).reshape(-1, 2) if got is not None else np.empty((0, 2))
             for tid, (x, y) in zip(people.tracker_id if got is not None else [], feet_m, strict=True):
                 positions.append((n, int(tid), float(x), float(y)))
+        # one match ball: spare balls off the pitch are dropped, and the ball is followed by its motion
+        bi = None
         if len(balls):
-            bb = balls.xyxy[int(np.argmax(balls.confidence))]
-            ball_px.append((n, float((bb[0] + bb[2]) / 2), float(bb[3]), float(balls.confidence.max())))
-        if pitch is not None and len(balls):
-            bb = balls.xyxy[int(np.argmax(balls.confidence))]
-            got = pitch.to_pitch(n, np.array([[(bb[0] + bb[2]) / 2, bb[3]]]))
+            bpx = np.c_[(balls.xyxy[:, 0] + balls.xyxy[:, 2]) / 2, balls.xyxy[:, 3]]
+            got = pitch.to_pitch(n, bpx) if pitch is not None else None
             if got is not None:
-                bx, by = got[0]
-                ball_rows.append((n, float(bx), float(by)))
-                ball_m = np.array([bx, by], float)
-        ball_frames += int(len(balls) > 0)
+                bm = np.asarray(got, float).reshape(-1, 2)
+                inside = np.flatnonzero(ball_on_pitch(bm))
+                spare_balls += len(balls) - len(inside)
+                j = picker.pick(bm[inside], balls.confidence[inside], feet_m) if len(inside) else picker.pick([])
+                if j is not None:
+                    bi = int(inside[j])
+                    ball_m = bm[bi]
+                    ball_rows.append((n, float(ball_m[0]), float(ball_m[1])))
+            else:
+                if picker_px is None:
+                    picker_px = BallPicker(fps, scale=LENGTH_M / max(frame.shape[1], 1) * 1.5)
+                fpx = np.c_[(people.xyxy[:, 0] + people.xyxy[:, 2]) / 2, people.xyxy[:, 3]] if len(people) else None
+                bi = picker_px.pick(bpx, balls.confidence, fpx)
+            if bi is not None:
+                ball_px.append((n, float(bpx[bi, 0]), float(bpx[bi, 1]), float(balls.confidence[bi])))
+        else:
+            picker.pick([])
+            if picker_px is not None:
+                picker_px.pick([])
+        ball_frames += int(bi is not None)
 
         if pitch is not None:
             trail.append(ball_m)
@@ -327,8 +363,8 @@ def track(
             shown = sv.Detections(xyxy=people.xyxy, class_id=team_now, tracker_id=people.tracker_id)
             canvas = ellipse.annotate(frame.copy(), shown)
             canvas = label.annotate(canvas, shown, labels=[f"#{t % 100000}" for t in people.tracker_id])
-            if len(balls):
-                canvas = triangle.annotate(canvas, balls[[int(np.argmax(balls.confidence))]])
+            if bi is not None:
+                canvas = triangle.annotate(canvas, balls[[bi]])
             if stack:
                 from .overlay import pitch_panel
 
@@ -386,6 +422,9 @@ def track(
         "players_per_team": dict(Counter(_team_name(t) for _, t, _ in long_tracks)),
         "ball_detected_in_frames_pct": round(100 * ball_frames / max(n, 1), 1),
         "referee_boxes_left_out": referee_boxes,
+        "spare_balls_left_out": spare_balls,
+        "ball_track_restarts": picker.switches,
+        **(flow.summary() if flow is not None else {}),
         "kit_colours": {str(k): v for k, v in teams.kit_hex().items()},
         "goalkeeper_tracks": sorted(t for t, r in role.items() if r == "goalkeeper"),
         **detectors.summary(detector),

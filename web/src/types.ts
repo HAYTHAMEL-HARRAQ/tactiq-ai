@@ -179,7 +179,9 @@ export type Live = {
   step: number;
   fps: number;
   seconds: number;
-  tracks: { id: number; team: number }[];
+  tracks: { id: number; team: number; keeper?: boolean }[];
+  /** which way each team attacks in this clip, as the camera sees it */
+  attack_right?: Record<string, boolean>;
   /** [ball x, ball y, then (track index, x, y) for each player in view] */
   frames: (number | null)[][];
   log: LiveEntry[];

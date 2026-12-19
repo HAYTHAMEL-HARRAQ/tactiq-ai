@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pitch } from "./charts";
 import { Icon } from "./Icons";
+import { moment, OWN_RADIUS, type P } from "./tactics";
 import type { Live, LiveEntry, Segment } from "./types";
 
 type Dot = { k: number; x: number; y: number };
@@ -33,7 +34,7 @@ const soFar = (past: LiveEntry[], team: number, hullNow: number | null) => {
     { name: "Dangerous possessions", value: String(poss.filter((e) => e.dangerous).length), note: "end in an unblocked shot on goal" },
     { name: "Convex hull area now", value: fmt(hullNow, 0, " m²"), note: "outfield players" },
     { name: "High-intensity actions", value: String(runs.length), note: `${runM.toFixed(0)} m, ${fmt(runs.length ? runM / runs.length : null, 0, " m")} each` },
-    { name: "Rivals overtaken by pass", value: String(of("Pass").reduce((a, e) => a + (e.overtaken ?? 0), 0)), note: "forward, completed passes" },
+    { name: "Packing: opponents taken out by pass", value: String(of("Pass").reduce((a, e) => a + (e.overtaken ?? 0), 0)), note: "rivals overtaken by completed passes" },
     { name: "Drives past the line", value: String(of("Drive past the line").length), note: "2+ opponents, 1+ defender" },
     { name: "High-impact actions", value: String(of("High-impact action").length), note: "drive then a shot within 10 s" },
     { name: "Distance after losing it", value: fmt(mean(losses.map((e) => e.team_m ?? 0)), 0, " m"), note: `team, 5 s, ${losses.length} losses` },
@@ -108,6 +109,8 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
   const [tilt, setTilt] = useState(false);
   const [trails, setTrails] = useState(true);
   const [picked, setPicked] = useState<number | null>(null);
+  const [layers, setLayers] = useState({ lines: true, shadows: true, lanes: true, carrier: true });
+  const flip = (k: keyof typeof layers) => setLayers((v) => ({ ...v, [k]: !v[k] }));
   const [group, setGroup] = useState("All events");
   const [side, setSide] = useState<Side>("Match");
   const offset = (live.first_frame - 1) / live.video_fps; // where the analysed clip starts in the video
@@ -205,6 +208,36 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
     return { dist, kmh };
   }, [picked, i0, live]);
 
+  // who has the ball: the player within OWN_RADIUS of it, or the last one who was, up to 3 s back
+  const owner = useMemo(() => {
+    for (let j = i0; j >= 0 && j >= i0 - Math.round(3 * live.fps); j--) {
+      const { ball: b, dots: ds } = decode(live.frames[j]);
+      if (!b) continue;
+      let best: Dot | null = null;
+      let bd = OWN_RADIUS;
+      ds.forEach((d) => {
+        const dd = Math.hypot(d.x - b[0], d.y - b[1]);
+        const tm = live.tracks[d.k]?.team;
+        if (dd < bd && (tm === 0 || tm === 1)) { bd = dd; best = d; }
+      });
+      if (best) return best as Dot;
+    }
+    return null;
+  }, [i0, live]);
+  const people: P[] = dots.map((d) => ({ ...d, team: live.tracks[d.k]?.team ?? -1, keeper: live.tracks[d.k]?.keeper }));
+  const ownerP: P | null = owner ? { ...owner, team: live.tracks[owner.k]?.team ?? -1 } : null;
+  const tac = moment(people, ball, ownerP, live.attack_right ?? { "0": true, "1": false });
+  // the carrier's speed over the last half second
+  const carrierKmh = useMemo(() => {
+    if (!owner) return null;
+    const back = Math.max(0, i0 - Math.round(live.fps / 2));
+    const a = decode(live.frames[back]).dots.get(owner.k);
+    const b = decode(live.frames[i0]).dots.get(owner.k);
+    if (!a || !b || i0 === back) return null;
+    const v = (Math.hypot(b.x - a.x, b.y - a.y) / ((i0 - back) / live.fps)) * 3.6;
+    return v < 40 ? v : null;
+  }, [owner, i0, live]);
+
   const past = live.log.filter((e) => e.t <= t);
   const kinds = GROUPS[group] ?? [];
   const inGroup = kinds.length ? past.filter((e) => kinds.includes(e.kind)) : past;
@@ -258,6 +291,9 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
           <div className="live-head">
             <span><span className="dot" />Tactical pitch · 2D tracking, in sync</span>
             <span className="row" style={{ gap: 6 }}>
+              {([["lines", "Lines"], ["shadows", "Shadows"], ["lanes", "Lanes"], ["carrier", "Carrier"]] as const).map(([k, lab]) => (
+                <button key={k} className={`btn small${layers[k] ? " on" : ""}`} onClick={() => flip(k)} aria-pressed={layers[k]}>{lab}</button>
+              ))}
               <button className="btn small" onClick={() => setTrails((v) => !v)} aria-pressed={trails}>{trails ? "Hide trails" : "Show trails"}</button>
               <button className="btn small" onClick={() => setTilt((v) => !v)} aria-pressed={tilt}>{tilt ? "Top-down" : "Tilted"}</button>
             </span>
@@ -265,6 +301,22 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
           <div className="live-stage">
             <div className={tilt ? "tilted" : ""}>
               <Pitch label="Players and ball at this moment">
+                {!noView && layers.shadows && tac.shadows.map((s) => (
+                  <polygon key={`s${s.by}`} points={s.poly.map((q) => q.join(",")).join(" ")} fill="rgba(0,0,0,0.28)" stroke="rgba(0,0,0,0.35)" strokeWidth={0.15} />
+                ))}
+                {!noView && layers.lines && [tac.back, tac.mid].map((ln, j) => ln && (
+                  <g key={`l${j}`}>
+                    <line x1={ln.x} x2={ln.x} y1={Math.max(0, ln.y0 - 3)} y2={Math.min(68, ln.y1 + 3)} stroke={colour(tac.attacking == null ? -1 : 1 - tac.attacking)} strokeWidth={0.45} strokeDasharray={j ? "1.2 0.8" : undefined} opacity={0.9} />
+                    <text x={ln.x + 0.8} y={Math.max(2, ln.y0 - 3.4)} fontSize={1.7} fill="#fff" style={{ fontWeight: 700 }}>{j ? "Midfield line" : "Back line"}</text>
+                  </g>
+                ))}
+                {!noView && layers.lanes && tac.carrier && tac.lanes.map((ln) => (
+                  <line key={`p${ln.to.k}`} x1={ball?.[0] ?? tac.carrier!.x} y1={ball?.[1] ?? tac.carrier!.y} x2={ln.to.x} y2={ln.to.y}
+                    stroke={ln.open ? "#4ade80" : "#f87171"} strokeWidth={ln.open ? 0.4 : 0.25} strokeDasharray={ln.open ? undefined : "0.8 0.8"} opacity={ln.open ? 0.9 : 0.5} />
+                ))}
+                {!noView && layers.carrier && tac.carrier && (
+                  <circle cx={tac.carrier.x} cy={tac.carrier.y} r={2.6} fill="none" stroke="var(--gold)" strokeWidth={0.4} />
+                )}
                 {[...paths.entries()].map(([k, p]) => p.length > 1 && (
                   <polyline key={`p${k}`} points={p.map((q) => q.join(",")).join(" ")} fill="none" stroke={colour(live.tracks[k]?.team ?? -1)} strokeWidth={0.35} strokeOpacity={0.45} strokeLinecap="round" />
                 ))}
@@ -295,6 +347,13 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
               <span style={{ color: "var(--home)" }}>{names[0]} · {formationNow(0) ?? "shape unclear"}</span>
               <span style={{ color: "var(--away)" }}>{formationNow(1) ?? "shape unclear"} · {names[1]}</span>
             </div>
+            {!noView && (layers.lines || layers.carrier || layers.lanes) && tac.carrier && (
+              <div className="tac-readout">
+                {layers.carrier && <span><b>#{live.tracks[tac.carrier.k]?.id}</b> on the ball{carrierKmh != null ? ` · ${carrierKmh.toFixed(0)} km/h` : ""}{tac.nearestDefender != null ? ` · nearest defender ${tac.nearestDefender.toFixed(1)} m` : ""}</span>}
+                {layers.lines && (tac.blockWidth != null || tac.lineGap != null) && <span>Block width {tac.blockWidth != null ? `${tac.blockWidth.toFixed(0)} m` : "–"} · gap between lines {tac.lineGap != null ? `${tac.lineGap.toFixed(0)} m` : "–"}</span>}
+                {layers.lanes && tac.lanes.length > 0 && <span>{tac.lanes.filter((l) => l.open).length} of {tac.lanes.length} passes open</span>}
+              </div>
+            )}
             {big && (
               <div className="live-stat">
                 <b>{big.value}</b>

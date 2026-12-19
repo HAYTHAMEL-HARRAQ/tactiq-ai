@@ -281,7 +281,8 @@ def analyse(
         "heatmaps": overlay.heatmaps(pos),
         "average_positions": average_positions(pos),
         "replay": overlay.replay_json(pos, ball, fps, names=names),
-        "live": overlay.live_json(raw_pos, raw_ball, fps, passes=whole.get("passes"), events=evs, actions=whole.get("actions"), shots=summary.get("shots")),
+        "live": overlay.live_json(raw_pos, raw_ball, fps, passes=whole.get("passes"), events=evs, actions=whole.get("actions"), shots=summary.get("shots"),
+                                  keepers=teams_df.loc[teams_df["role"] == "goalkeeper", "track_id"].tolist() if "role" in teams_df else []),
         "pitch_m": [LENGTH, WIDTH],
     }
     result["report"] = writer_mod.write(result, mode=writer)
