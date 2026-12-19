@@ -1,0 +1,83 @@
+# Runs the current code's team split on a short part of a live match (frames read through the
+# public API, no secrets) and prints the team colours, grey share, referees and goalkeepers next to
+# what the server's own result shows. Run it by hand from the Actions tab.
+name: Check team colours on a live match
+
+on:
+  workflow_dispatch:
+    inputs:
+      match_id:
+        description: "Match id"
+        required: true
+        default: "5"
+      start:
+        description: "Start, in seconds"
+        default: "0"
+      seconds:
+        description: "Length, in seconds"
+        default: "20"
+
+env:
+  BASE: http://144.91.92.37:${{ vars.TACTIQ_PORT || '8100' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What the server shows now
+        env:
+          ID: ${{ inputs.match_id }}
+        run: |
+          mkdir -p server
+          curl -fsS "$BASE/api/matches" | jq -c '.[] | {id, name, status, stage, progress, created_at, updated_at}'
+          curl -fsS "$BASE/api/matches/$ID/files/summary.json" -o server/summary.json || true
+          curl -fsS "$BASE/api/matches/$ID/files/teams.csv" -o server/teams.csv || true
+          jq '{grey_player_frames_pct, grey_final_frames_pct, kit_colours, goalkeeper_tracks, referee_tracks, apart_from_both_kits, players_per_team, team_disagreement_pct}' server/summary.json || true
+          echo "server teams.csv: tracks per team, frames per team"
+          awk -F, 'NR>1 {n[$2]++; f[$2]+=$3} END {for (t in n) print "team", t, "tracks", n[t], "frames", f[t]}' server/teams.csv || true
+      - name: Read the frames
+        env:
+          ID: ${{ inputs.match_id }}
+          START: ${{ inputs.start }}
+          SECONDS_N: ${{ inputs.seconds }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          mkdir -p frames
+          n=$(python3 -c "print(int(float('$SECONDS_N') * 25))")
+          for i in $(seq 0 $((n - 1))); do
+            t=$(python3 -c "print(round(float('$START') + $i / 25, 3))")
+            curl -fsS "$BASE/api/matches/$ID/frame.jpg?t=$t" -o "frames/$(printf %05d $i).jpg" || break
+          done
+          ls frames | wc -l
+          ffmpeg -loglevel error -framerate 25 -i frames/%05d.jpg -c:v libx264 -pix_fmt yuv420p -crf 16 clip.mp4
+      - name: Install
+        run: |
+          pip install -q --extra-index-url https://download.pytorch.org/whl/cpu ".[vision]"
+          python scripts/fetch_yolo.py models
+      - name: Run the current code
+        run: |
+          python - <<'PY'
+          import csv, json
+          from collections import Counter
+          from pathlib import Path
+          from tactiq import pipeline
+          from tactiq.api.worker import auto_pitch, vision_config
+          from tactiq.vision.pitch_model import default_pitch_weights
+
+          cal = auto_pitch("clip.mp4", default_pitch_weights(), None, lambda *a: None)
+          Path("cal.json").write_text(json.dumps(cal))
+          pipeline.run("clip.mp4", "run", calibration="cal.json", cfg=vision_config(), writer="rules", pdf=False)
+          s = json.load(open("run/summary.json"))
+          keys = ["grey_player_frames_pct", "grey_final_frames_pct", "kit_colours", "goalkeeper_tracks", "referee_tracks",
+                  "apart_from_both_kits", "players_per_team", "team_disagreement_pct", "labels_seen", "weights"]
+          print(json.dumps({k: s.get(k) for k in keys}, indent=1))
+          rows = list(csv.DictReader(open("run/teams.csv")))
+          print("tracks by team and role:", Counter((r["team"], r["role"]) for r in rows))
+          for r in sorted(rows, key=lambda r: -int(r["frames"])):
+              print(r["track_id"], "team", r["team"], r["role"], "frames", r["frames"])
+          PY

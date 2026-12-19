@@ -8,6 +8,7 @@ name: Deploy to VPS
 on:
   push:
     branches: [main]
+    paths-ignore: [".github/workflows/check-teams.yml", ".github/workflows/inspect-live.yml"]
   workflow_dispatch:
 
 concurrency:
