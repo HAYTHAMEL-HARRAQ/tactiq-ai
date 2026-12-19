@@ -427,6 +427,32 @@ def game_state(frames: np.ndarray, goals: list[Goal], start=(0, 0)) -> dict[int,
 # --------------------------------------------------------------------------- the nine measures
 
 
+def model_shots(spotted: list[dict], found: list[Shot], b: pd.DataFrame, snap: Snap, fps: float) -> list[Shot]:
+    """Shots the action model spotted that the ball-flight rules missed (none within 1.5 s).
+    The model can't see the goal frame, so a shot it spots counts as on goal unless it also
+    spots a block within a second after it; a goal it spots within 3 s makes it a goal."""
+    out = []
+    near = int(round(1.5 * fps))
+    for e in spotted:
+        if e["label"] != "Shot" or e.get("team") not in (0, 1):
+            continue
+        f, team = int(e["frame"]), int(e["team"])
+        if any(abs(s.frame - f) <= near for s in found + out):
+            continue
+        blocked = any(x["label"] == "Ball Player Block" and 0 <= x["frame"] - f <= fps for x in spotted)
+        goal = any(x["label"] == "Goal" and 0 <= x["frame"] - f <= 3 * fps for x in spotted)
+        bx, by = _ball_at(b, f, (np.nan, np.nan))
+        g = snap.at(f)
+        g = g[g["team"] == team] if len(g) else g
+        tid = -1
+        if len(g) and np.isfinite(bx):
+            d = np.hypot(g["x"].to_numpy() - bx, g["y"].to_numpy() - by)
+            tid = int(g["track_id"].iloc[int(np.argmin(d))])
+        out.append(Shot(f, f + int(fps), team, tid, float(bx), float(by), WIDTH / 2, not blocked, False, blocked,
+                        "goal" if goal else ("blocked" if blocked else "on target (model)")))
+    return out
+
+
 def _carries(spells: list[Spell], fps: float) -> list[Spell]:
     """Touch spells of one player with a short break between them, joined into one carry."""
     out: list[Spell] = []
@@ -629,6 +655,7 @@ def analyse(
     origin: int | None = None,
     in_play: pd.Series | None = None,
     shots: list[Shot] | None = None,
+    spotted: list[dict] | None = None,
 ) -> dict:
     """All nine measures for one stretch of play. `ball` is the filled ball track.
 
@@ -648,6 +675,8 @@ def analyse(
     given_goals = goals is not None
     goals = sorted(goals if given_goals else detect_goals(ball, spells, to_right), key=lambda g: g.frame)
     shots = shots if shots is not None else detect_shots(ball, spells, snap, play, goals, fps)
+    if spotted:
+        shots = sorted(shots + model_shots(spotted, shots, b, snap, fps), key=lambda s: s.frame)
     poss = possessions(spells, play, goals, shots)
     owner = owner_by_frame(poss, play)
     states = game_state(play.index.to_numpy(), goals, score_start)

@@ -107,8 +107,11 @@ def segment(
     goals: list | None = None,
     score_start: tuple[int, int] = (0, 0),
     origin: int | None = None,
+    spotted: list[dict] | None = None,
 ) -> dict:
     """Every measure for one stretch of play (the match, or one half). Team 0 attacks right.
+    `spotted` are ball actions from the action model (`spotting.ActionModel`); its shots join
+    the detected ones.
 
     `keepers` are goalkeeper track ids; `goals` (actions.Goal) replace goal detection;
     `origin` is the frame that times are counted from."""
@@ -174,6 +177,7 @@ def segment(
         act = actions.analyse(
             kin, b, spells, ps, fps, to_right, keepers, back, goals, score_start,
             origin if origin is not None else int(pos["frame"].min()),
+            spotted=[e for e in spotted or [] if int(pos["frame"].min()) <= e["frame"] <= int(pos["frame"].max())],
         )
         out["actions"] = {k: v for k, v in act.items() if not k.startswith("_")}
         out["_actions"] = act
@@ -195,6 +199,26 @@ def _public(seg: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- the match
+
+
+_ACTION_MODEL: dict = {}
+
+
+def spot_actions(pos: pd.DataFrame, ball: pd.DataFrame | None, fps: float) -> list[dict]:
+    """Ball actions from the tracking-based action model, when models/ball_actions.pt is there."""
+    from . import spotting
+
+    path = spotting.MODEL_PATH
+    if path not in _ACTION_MODEL:
+        try:
+            _ACTION_MODEL[path] = spotting.ActionModel.load(path)
+        except Exception as e:  # a broken file must not stop the analysis
+            import logging
+
+            logging.getLogger(__name__).warning("action model not loaded: %s", e)
+            _ACTION_MODEL[path] = None
+    model = _ACTION_MODEL[path]
+    return model.spot(pos, ball, fps) if model is not None else []
 
 
 def analyse(
@@ -237,14 +261,15 @@ def analyse(
     given = None
     if goals is not None:
         given = [actions.Goal(lo + int(round(s * fps)), int(t)) for s, t in goals]
-    whole = segment(pos, ball, fps, keepers, given, tuple(score_start), lo)
+    spotted = spot_actions(raw_pos, raw_ball, fps)
+    whole = segment(pos, ball, fps, keepers, given, tuple(score_start), lo, spotted)
     match_goals = whole.get("_actions", {}).get("_goals", given)
     halves = []
     if split is not None:
         for a, b in ((lo, split - 1), (split, hi)):
             p = pos[pos["frame"].between(a, b)]
             bl = ball[ball["frame"].between(a, b)] if ball is not None else None
-            halves.append(segment(p, bl, fps, keepers, match_goals, tuple(score_start), lo))
+            halves.append(segment(p, bl, fps, keepers, match_goals, tuple(score_start), lo, spotted))
 
     kit = summary.get("kit_colours", {})
     names = names or _default_names(kit)
@@ -281,7 +306,7 @@ def analyse(
         "heatmaps": overlay.heatmaps(pos),
         "average_positions": average_positions(pos),
         "replay": overlay.replay_json(pos, ball, fps, names=names),
-        "live": overlay.live_json(raw_pos, raw_ball, fps, passes=whole.get("passes"), events=evs, actions=whole.get("actions"), shots=summary.get("shots"),
+        "live": overlay.live_json(raw_pos, raw_ball, fps, passes=whole.get("passes"), events=evs, actions=whole.get("actions"), shots=summary.get("shots"), spotted=spotted,
                                   keepers=teams_df.loc[teams_df["role"] == "goalkeeper", "track_id"].tolist() if "role" in teams_df else []),
         "pitch_m": [LENGTH, WIDTH],
     }

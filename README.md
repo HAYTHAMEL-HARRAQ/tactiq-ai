@@ -350,7 +350,22 @@ here with kit colours, goalkeeper assignment, passing, shape, events, insights, 
 the web platform. Built with Ultralytics YOLO, ByteTrack (Roboflow `trackers`), Supervision,
 OpenCV, ONNX Runtime, FastAPI, SQLAlchemy, React and ReportLab.
 
+Ball actions and the accuracy check use **SoccerTrack v2** (Scott, Uchida, Kuroda, Kim and Fujii,
+2025, [arXiv:2508.01802](https://arxiv.org/abs/2508.01802); data CC BY 4.0, code MIT). The pitch
+keypoint fallback is "No Bells, Just Whistles" (GPL-2.0), trained on SoccerNet-Calibration.
+
 MIT licence.
+
+## Training notebooks (Kaggle, free T4)
+
+| Notebook | What it makes |
+| --- | --- |
+| `notebooks/train_detector_4class.ipynb` | `bestfootball.pt`: one clean player / goalkeeper / referee / ball model at 1280 px, with ball tiles; optional SoccerTrack v2 tiles |
+| `notebooks/retrain_pitch_pseudolabels.ipynb` | `pitch.pt`: the YOLO11n-pose pitch model retrained on your clips, labelled by the SoccerNet model |
+| `notebooks/soccertrack_ball_actions.ipynb` | `ball_actions.pt`: 12 ball actions spotted from tracking data; turns on Ball actions and adds its shots |
+| `notebooks/soccertrack_eval.ipynb` | how far off our tracking, IDs, pitch positions and teams are, with `scripts/eval_soccertrack.py` |
+
+Keys go in Kaggle Secrets only (`ROBOFLOW_API_KEY`, `HF_TOKEN`, `GH_TOKEN`).
 
 
 ## FBref data collection

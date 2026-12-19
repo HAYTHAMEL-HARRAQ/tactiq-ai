@@ -15,6 +15,7 @@ const GROUPS: Record<string, string[]> = {
   Possessions: ["Possession", "Recovery", "After the loss", "Long spell", "Counter"],
   "Runs and drives": ["High-intensity run", "Drive past the line", "High-impact action"],
   "Shots and the box": ["Shot", "Goal", "Box entry", "High-impact action"],
+  "Ball actions": ["Cross", "Header", "High Pass", "Ball Player Block", "Player Successful Tackle", "Out", "Throw In", "Free Kick", "Goal"],
 };
 
 const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);

@@ -170,6 +170,8 @@ export type LiveEntry = {
   players?: number;
   dangerous?: boolean;
   advantageous?: boolean;
+  /** "model" when the tracking-based action model spotted it */
+  source?: string;
 };
 
 /** The synced match view: positions as the camera sees them, a few times a second. */
