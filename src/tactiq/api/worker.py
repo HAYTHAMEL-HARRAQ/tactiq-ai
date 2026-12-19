@@ -127,6 +127,7 @@ def summary_of(result: dict) -> dict:
         "players_tracked": len((result.get("live") or {}).get("tracks", [])) or len(result["match"].get("physical", [])),
         "distance_km": [round((teams[t].get("distance_m") or 0) / 1000, 1) for t in ("0", "1")],
         "pass_accuracy": [(teams[t].get("passing") or {}).get("completion_pct") for t in ("0", "1")],
+        "shots": (result.get("source") or {}).get("shots"),
     }
 
 
@@ -158,25 +159,21 @@ def process(match_id: int) -> None:
             raise ValueError("the demo match has been removed")
         if not video:
             raise ValueError("no video uploaded")
-        pitch_weights = None
-        if not calibration:
-            from ..vision.pitch_model import default_pitch_weights
+        from ..vision.pitch_model import default_pitch_weights
 
-            pitch_weights = default_pitch_weights()
-            if not pitch_weights:
-                raise ValueError("calibrate the camera first: click at least 4 pitch landmarks on the first frame")
+        # the pitch is always found by the model, shot by shot; there is no manual marking
+        pitch_weights = default_pitch_weights()
+        if not pitch_weights:
+            raise ValueError("the pitch model is not installed on this server (models/nbjw)")
         source, stride = folder / video, 1
         target_fps, max_seconds = _env_float("TACTIQ_TARGET_FPS"), _env_float("TACTIQ_MAX_SECONDS")
         max_width = _env_int("TACTIQ_MAX_WIDTH")
         if target_fps or max_seconds or max_width:
             progress("preparing", 0.0)
             source, stride, _, scale = light_copy(source, folder / "light.mp4", target_fps, max_seconds, max_width)
-            if calibration:
-                calibration = light_calibration(calibration, stride, scale)
             if max_frames:
                 max_frames = max(1, max_frames // stride)
-        if not calibration:
-            calibration = auto_pitch(source, pitch_weights, max_frames, progress)
+        calibration = auto_pitch(source, pitch_weights, max_frames, progress)
         cal_path = folder / "calibration.json"
         cal_path.write_text(json.dumps(calibration))
         result = pipeline.run(
@@ -197,12 +194,23 @@ def process(match_id: int) -> None:
         db.update(match_id, status="failed", error=f"{type(e).__name__}: {e}"[:2000])
 
 
+def _seconds(source, max_frames: int | None) -> float:
+    import cv2
+
+    cap = cv2.VideoCapture(str(source))
+    fps, n = cap.get(cv2.CAP_PROP_FPS) or 25.0, cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+    cap.release()
+    return (min(n, max_frames) if max_frames else n) / fps
+
+
 def auto_pitch(source, weights: str, max_frames: int | None, progress) -> dict:
     """A calibration from the pitch keypoint model, made on the copy that will be tracked."""
     from ..vision.pitch_model import PitchModel, auto_calibration, every_s_for
 
     progress("finding the pitch", 0.0)
     every = _env_float("TACTIQ_PITCH_EVERY_S") or every_s_for(weights)
+    if not _env_float("TACTIQ_PITCH_EVERY_S") and _seconds(source, max_frames) <= 180:
+        every = min(every, 1.0)  # short clips: follow the camera every second, accuracy over speed
     return auto_calibration(
         source, PitchModel(weights), every_s=every, max_frames=max_frames, progress=lambda f: progress("finding the pitch", f)
     )

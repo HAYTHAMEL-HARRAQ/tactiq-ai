@@ -61,7 +61,8 @@ def test_auto_calibration_recovers_the_camera(tmp_path):
     assert cal["source"] == "pitch-model"
     assert cal["image_size"] == [1280, 720]
     assert 4 <= len(cal["keyframes"]) < cal["frames_checked"]  # blind frames are skipped
-    assert cal["keyframes"][0]["frame"] == 1
+    assert cal["keyframes"][0]["frame"] <= 6  # a little after the start of the shot
+    assert [s["kind"] for s in cal["shots"]] == ["wide"]
     path = tmp_path / "cal.json"
     path.write_text(json.dumps(cal))
     cam = CameraTrack.from_json(path)
@@ -74,7 +75,7 @@ def test_auto_calibration_recovers_the_camera(tmp_path):
 def test_auto_calibration_says_when_nothing_is_found(tmp_path):
     sim = synthetic.simulate(seconds=2, seed=2)
     video = synthetic.render(sim, tmp_path / "clip.mp4")
-    with pytest.raises(ValueError, match="no usable pitch markings"):
+    with pytest.raises(ValueError, match="no wide view of the pitch"):
         auto_calibration(video, lambda f: (np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0)))
 
 

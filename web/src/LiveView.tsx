@@ -93,6 +93,13 @@ const Versus = ({ label, a, b, sa, sb }: { label: string; a: string; b: string; 
 type Side = "Match" | "Player" | "Measures" | "Events";
 
 /** Match Analysis: the video, the same moment on a 2D pitch, a timeline, and the analysis panel. */
+const SHOT_NOTE: Record<string, [string, string]> = {
+  close: ["No tactical view", "Close-up: the camera can't be placed on the pitch, so nobody is mapped."],
+  other: ["No tactical view", "Another camera (crowd, bench or graphics). Play resumes on the pitch at the next wide shot."],
+  replay: ["Replay", "This wide shot repeats play already shown, so it is left out of the map and the stats."],
+  wide: ["", ""],
+};
+
 export const LiveView = ({ live, video, names, match }: { live: Live; video?: string; names: [string, string]; match: Segment }) => {
   const ref = useRef<HTMLVideoElement>(null);
   const [t, setT] = useState(0); // seconds into the analysed clip
@@ -105,6 +112,11 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
   const [side, setSide] = useState<Side>("Match");
   const offset = (live.first_frame - 1) / live.video_fps; // where the analysed clip starts in the video
   const total = live.seconds;
+  const shots = live.shots ?? [];
+  const videoFrame = Math.round((t + offset) * live.video_fps) + 1;
+  const shotNow = shots.find((s) => videoFrame >= s.start && videoFrame <= s.end);
+  const noView = shotNow && shotNow.kind !== "wide" ? SHOT_NOTE[shotNow.kind] ?? null : null;
+  const shotT = (frame: number) => (frame - 1) / live.video_fps - offset;
 
   useEffect(() => {
     if (!playing) return;
@@ -273,6 +285,12 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
                 {ball && <circle cx={ball[0]} cy={ball[1]} r={0.85} fill="#fff" stroke="#000" strokeWidth={0.25} />}
               </Pitch>
             </div>
+            {noView && (
+              <div className="no-view" role="status">
+                <b>{noView[0]}</b>
+                <span>{noView[1]}</span>
+              </div>
+            )}
             <div className="formation-tags">
               <span style={{ color: "var(--home)" }}>{names[0]} · {formationNow(0) ?? "shape unclear"}</span>
               <span style={{ color: "var(--away)" }}>{formationNow(1) ?? "shape unclear"} · {names[1]}</span>
@@ -294,6 +312,11 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
                 const box = e.currentTarget.getBoundingClientRect();
                 seek(((e.clientX - box.left) / box.width) * total);
               }}>
+                {shots.filter((s) => s.kind !== "wide").map((s) => {
+                  const a = Math.max(0, shotT(s.start)), b = Math.min(total, shotT(s.end + 1));
+                  return b > a && <span key={s.start} className={`shot-band ${s.kind}`} title={(SHOT_NOTE[s.kind] ?? ["Other camera"])[0]}
+                    style={{ left: `${(a / Math.max(total, 0.1)) * 100}%`, width: `${((b - a) / Math.max(total, 0.1)) * 100}%` }} />;
+                })}
                 <div className="live-progress" style={{ width: `${(t / Math.max(total, 0.1)) * 100}%` }} />
                 {live.log.filter((e) => !["High-intensity run", "Possession", "After the loss"].includes(e.kind)).map((e, j) => (
                   <i key={j} title={`${e.clock} ${e.kind}: ${e.text}`} style={{ left: `${(e.t / Math.max(total, 0.1)) * 100}%`, background: colour(e.team ?? -1) }} />
@@ -304,7 +327,8 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
               </select>
             </div>
             <p className="muted" style={{ margin: "8px 0 0" }}>
-              {live.tracks.length} tracks · {live.log.length} events · {live.fps} positions a second. Click a player for their numbers.
+              {live.tracks.length} tracks · {live.log.length} events · {live.fps} positions a second.
+              {shots.length > 1 && ` ${shots.length} camera shots: grey stretches are close-ups and other cameras, striped ones are replays.`} Click a player for their numbers.
             </p>
           </div>
         </div>

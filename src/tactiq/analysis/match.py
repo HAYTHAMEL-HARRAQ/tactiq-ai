@@ -261,6 +261,7 @@ def analyse(
             "fps": fps,
             "ball_seen_pct": summary.get("ball_detected_in_frames_pct"),
             "calibration": summary.get("calibration"),
+            "shots": summary.get("shot_summary"),
             "note": summary.get("source"),
         },
         "teams": {
@@ -280,7 +281,7 @@ def analyse(
         "heatmaps": overlay.heatmaps(pos),
         "average_positions": average_positions(pos),
         "replay": overlay.replay_json(pos, ball, fps, names=names),
-        "live": overlay.live_json(raw_pos, raw_ball, fps, passes=whole.get("passes"), events=evs, actions=whole.get("actions")),
+        "live": overlay.live_json(raw_pos, raw_ball, fps, passes=whole.get("passes"), events=evs, actions=whole.get("actions"), shots=summary.get("shots")),
         "pitch_m": [LENGTH, WIDTH],
     }
     result["report"] = writer_mod.write(result, mode=writer)

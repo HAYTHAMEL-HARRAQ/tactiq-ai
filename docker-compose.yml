@@ -27,7 +27,7 @@ services:
       DATABASE_URL: postgresql+psycopg://tactiq:tactiq@db:5432/tactiq
       TACTIQ_WORKER: external
       TACTIQ_DATA: /data
-      TACTIQ_DETECTOR: ${TACTIQ_DETECTOR:-yolo}
+      TACTIQ_DETECTOR: ${TACTIQ_DETECTOR:-hybrid}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ROBOFLOW_API_KEY: ${ROBOFLOW_API_KEY:-}
     # FOOTBALL_DATA_TOKEN for the Players and Teams pages; the deploy writes this file from the

@@ -159,6 +159,72 @@ class UltralyticsDetector:
         )
 
 
+PEOPLE_WEIGHTS = ("models/yolo11s.pt", "yolo11s.pt")
+
+
+def _iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Intersection over union of every box in `a` with every box in `b` (x1, y1, x2, y2)."""
+    x1 = np.maximum(a[:, None, 0], b[None, :, 0])
+    y1 = np.maximum(a[:, None, 1], b[None, :, 1])
+    x2 = np.minimum(a[:, None, 2], b[None, :, 2])
+    y2 = np.minimum(a[:, None, 3], b[None, :, 3])
+    inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
+    area = lambda r: (r[:, 2] - r[:, 0]) * (r[:, 3] - r[:, 1])  # noqa: E731
+    return inter / np.maximum(area(a)[:, None] + area(b)[None, :] - inter, 1e-9)
+
+
+class HybridDetector:
+    """People from a stock COCO model, roles and the ball from your football model.
+
+    On broadcast footage the football model trained on the 12-class dataset finds two or three
+    of the fourteen people in a wide shot, while a stock YOLO11s finds nearly all of them. So
+    every person comes from YOLO11s; a referee or goalkeeper box from your model that overlaps
+    a person gives that person its role; and the ball is the more confident of your model's ball
+    and COCO's sports ball. Teams are still split by shirt colour, with a third colour group for
+    referees that your model missed."""
+
+    name = "hybrid"
+
+    def __init__(self, people: str | None = None, own: str | None = None, imgsz: int = 1280, conf: float = 0.1, device: str = "cpu"):
+        from pathlib import Path
+
+        people = people or next((w for w in PEOPLE_WEIGHTS if Path(w).exists()), PEOPLE_WEIGHTS[-1])
+        self.people = UltralyticsDetector(people, imgsz=imgsz, conf=max(conf, 0.15), device=device)
+        own = own or default_weights()
+        self.own = None
+        if own and Path(own).exists() and not str(own).endswith(".onnx"):
+            self.own = UltralyticsDetector(own, imgsz=imgsz, conf=conf, device=device)
+        self.weights = f"{people} + {own if self.own else 'none'}"
+        self.kinds: dict = {}  # no role classes the whole time: three colour groups in the team split
+        self.labels_seen: Counter = Counter()
+        self.dropped: Counter = Counter()
+
+    def __call__(self, frame: np.ndarray) -> Boxes:
+        a = self.people(frame)
+        people = a.kind == PLAYER
+        xyxy, conf = a.xyxy[people], a.confidence[people]
+        kind = np.full(len(xyxy), PLAYER)
+        balls = [(a.xyxy[i], a.confidence[i]) for i in np.flatnonzero(a.kind == BALL)]
+        if self.own is not None:
+            b = self.own(frame)
+            roles = np.isin(b.kind, [REFEREE, GOALKEEPER])
+            if roles.any() and len(xyxy):
+                iou = _iou(xyxy, b.xyxy[roles])
+                best = iou.argmax(axis=1)
+                hit = iou.max(axis=1) >= 0.5
+                kind[hit] = b.kind[roles][best[hit]]
+            balls += [(b.xyxy[i], b.confidence[i]) for i in np.flatnonzero(b.kind == BALL)]
+        labels = [KINDS[k] for k in kind]
+        if balls:
+            bx, bc = max(balls, key=lambda t: t[1])
+            xyxy = np.vstack([xyxy.reshape(-1, 4), bx[None]])
+            conf = np.r_[conf, bc]
+            kind = np.r_[kind, BALL]
+            labels.append("ball")
+        self.labels_seen.update(labels)
+        return Boxes(xyxy.reshape(-1, 4), np.asarray(conf, float), np.asarray(kind, int), labels)
+
+
 @functools.lru_cache(maxsize=2)
 def _onnx_session(weights: str, threads: int):
     """One ONNX Runtime session per model file, shared by every detector in the process (the
@@ -334,11 +400,13 @@ def make(
         return OnnxDetector(weights or default_weights(), conf=conf)
     if name == "yolo":
         return UltralyticsDetector(weights=weights, imgsz=imgsz, conf=conf, device=device)
+    if name == "hybrid":
+        return HybridDetector(own=weights, imgsz=imgsz, conf=conf, device=device)
     if name == "blobs":
         from ..synthetic import BlobDetector
 
         return BlobDetector()
-    raise ValueError(f"unknown detector {name!r}: use yolo, onnx, roboflow or blobs")
+    raise ValueError(f"unknown detector {name!r}: use hybrid, yolo, onnx, roboflow or blobs")
 
 
 def summary(det) -> dict:

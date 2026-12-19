@@ -19,6 +19,9 @@ WORKDIR /app
 # This layer comes before the code, so it is downloaded once and then cached.
 COPY scripts/fetch_nbjw.py /tmp/fetch_nbjw.py
 RUN python /tmp/fetch_nbjw.py /app/models/nbjw
+# the stock YOLO11s people detector for broadcast footage (Ultralytics, AGPL-3.0), checked by sha256
+COPY scripts/fetch_yolo.py /tmp/fetch_yolo.py
+RUN python /tmp/fetch_yolo.py /app/models
 # CPU PyTorch keeps the image around 2 GB instead of 8; for a GPU, use an NVIDIA CUDA base image
 # and drop the extra index
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu

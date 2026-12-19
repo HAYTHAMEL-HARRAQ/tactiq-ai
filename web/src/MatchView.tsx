@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { DetectPreview } from "./DetectPreview";
+import { PitchPreview } from "./PitchPreview";
 import { Icon } from "./Icons";
 import { LiveView } from "./LiveView";
 import { ActionsPitch, AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
@@ -166,12 +167,11 @@ const Waiting = ({ row, onRow }: { row: MatchRow; onRow: (r: MatchRow) => void }
           <>
             <p className="error">The analysis stopped: {row.error}</p>
             <div className="row">
-              {row.kind === "video" && <a className="btn" href={`#/match/${row.id}/calibrate`}>Check the pitch mapping</a>}
               <button className="btn primary" onClick={() => api.process(row.id).then(() => window.location.reload())}>Analyse again</button>
             </div>
           </>
         ) : row.status === "uploaded" ? (
-          <p>This video is waiting for its pitch mapping. <a href={`#/match/${row.id}/calibrate`}>Mark the pitch and start the analysis</a>.</p>
+          <div className="row"><p style={{ margin: 0 }}>This video hasn't been analysed yet.</p><button className="btn primary" onClick={() => api.process(row.id).then(() => window.location.reload())}>Start the analysis</button></div>
         ) : (
           <>
             <ol className="steps" aria-label="Analysis progress">
@@ -187,6 +187,7 @@ const Waiting = ({ row, onRow }: { row: MatchRow; onRow: (r: MatchRow) => void }
           </>
         )}
       </div>
+      {row.kind === "video" && row.status === "failed" && <PitchPreview id={row.id} />}
       {row.kind === "video" && (row.status === "failed" || row.status === "uploaded") && <DetectPreview id={row.id} />}
     </div>
   );

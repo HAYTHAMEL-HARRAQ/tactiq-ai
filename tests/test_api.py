@@ -50,25 +50,19 @@ def test_demo_is_gone_and_old_demo_matches_are_removed(tmp_path, monkeypatch):
         assert c.post("/api/demo").status_code in (404, 405)
     db.reset()
 
-def test_upload_needs_calibration(client, tmp_path, monkeypatch):
-    from tactiq.vision import pitch_model
-
-    monkeypatch.setattr(pitch_model, "default_pitch_weights", lambda: None)  # no pitch model installed
+def test_upload_starts_the_analysis_and_needs_the_pitch_model(client, tmp_path):
+    """No pitch marking by hand: an upload is queued at once, and without the pitch model the
+    match stops with a clear reason."""
     sim = synthetic.simulate(seconds=2, seed=1)
     video = synthetic.render(sim, tmp_path / "clip.mp4")
     r = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}, data={"team0": "Reds"})
     assert r.status_code == 201
     mid = r.json()["id"]
-    assert r.json()["teams"][0] == "Reds" and r.json()["status"] == "uploaded"
+    assert r.json()["teams"][0] == "Reds" and r.json()["status"] == "queued"
     assert client.get(f"/api/matches/{mid}/frame.jpg").headers["content-type"] == "image/jpeg"
-    assert client.post(f"/api/matches/{mid}/process").status_code == 400
-
-    cal = synthetic.calibration_json(tmp_path / "cal.json")["keyframes"][0]["points"]
-    assert client.put(f"/api/matches/{mid}/calibration", json={"image_size": [1280, 720], "points": dict(list(cal.items())[:3])}).status_code == 400
-    bad = client.put(f"/api/matches/{mid}/calibration", json={"image_size": [1280, 720], "points": {"nowhere": [1, 2], **dict(list(cal.items())[:4])}})
-    assert bad.status_code == 400
-    ok = client.put(f"/api/matches/{mid}/calibration", json={"image_size": [1280, 720], "points": dict(list(cal.items())[:8])}).json()
-    assert ok["mean_error_m"] < 0.1
+    m = wait(client, mid)
+    assert m["status"] == "failed" and "pitch model" in m["error"]
+    assert client.put(f"/api/matches/{mid}/calibration", json={}).status_code in (404, 405)
 
 
 def test_rejects_non_video(client):
@@ -118,7 +112,6 @@ def test_upload_runs_with_the_pitch_model_and_no_clicks(client, tmp_path, monkey
     up = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}).json()
     mid = up["id"]
     assert up["status"] == "queued"  # analysis starts on upload, nothing to click
-    assert client.get("/api/landmarks").json()["auto_pitch"] is True
     assert client.get("/api/health").json()["auto_pitch"] is True
     assert client.post(f"/api/matches/{mid}/process").status_code == 409
     m = wait(client, mid, timeout=300)

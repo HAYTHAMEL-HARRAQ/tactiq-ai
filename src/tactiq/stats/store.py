@@ -14,9 +14,7 @@ with shared names (``minutes``, ``goals``, ``xg``...) and every column of every 
 
 from __future__ import annotations
 
-import gzip
 import io
-import json
 import re
 import threading
 import unicodedata

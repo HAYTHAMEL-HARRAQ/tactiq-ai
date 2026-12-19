@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { Calibrate } from "./Calibrate";
 import { Dashboard, Matches, Roadmap, Upload } from "./Dashboard";
 import { Icon } from "./Icons";
 import { MatchView } from "./MatchView";
@@ -55,7 +54,7 @@ export const App = () => {
   const stat = hash.match(/^#\/(players|teams)(?:\/([^/?]+))?/);
 
   let page;
-  if (calib) page = <Calibrate id={Number(calib[1])} />;
+  if (calib) page = <MatchView id={Number(calib[1])} />; // old links to the removed pitch-marking page
   else if (match) page = <MatchView id={Number(match[1])} />;
   else if (hash.startsWith("#/upload")) page = <Upload />;
   else if (hash.startsWith("#/matches")) page = <Matches rows={rows} setRows={setRows} error={error} query="" />;

@@ -62,7 +62,7 @@ class VisionConfig:
     warmup_frames: int = 30  # frames of shirt colours collected before fitting the team model
     stacked: bool = True  # the exported video gets the 2D pitch under the broadcast (else a small map in the corner)
     min_grass: float = 0.3  # share of grass under a person's feet; 0 keeps everyone (stewards, bench)
-    detector: str = "yolo"  # "yolo" (weights above), "roboflow" (hosted model below) or "blobs" (synthetic)
+    detector: str = "hybrid"  # "hybrid" (stock YOLO11s people + your weights for roles and the ball), "yolo" (weights above), "roboflow" or "blobs" (synthetic)
     roboflow_model: str = detectors.ROBOFLOW_MODEL
 
 
@@ -118,6 +118,30 @@ class _FixedCamera:
 # --------------------------------------------------------------------------- tracking
 
 
+PITCH_MARGIN = 1.5  # metres outside the lines where a person still counts as on the pitch
+
+
+def _write_plain(frame, out: Path, fps: float, sink, stacked_sink, stack: bool, note: str):
+    """A frame with no tactical view: written to the videos as it is, with the 2D pitch dimmed
+    under it and the reason on it. Opens the sinks on the first frame, like `track` does."""
+    import supervision as sv
+
+    from .overlay import pitch_panel
+
+    h, w = frame.shape[:2]
+    if sink is None:
+        if stack:
+            ph = pitch_panel(w, np.empty((0, 2)), np.empty(0, int)).shape[0]
+            stacked_sink = sv.VideoSink(str(out / "match-view.mp4"), sv.VideoInfo(width=w, height=h + ph, fps=fps), codec="mp4v")
+            stacked_sink.__enter__()
+        sink = sv.VideoSink(str(out / "annotated.mp4"), sv.VideoInfo(width=w, height=h, fps=fps), codec="mp4v")
+        sink.__enter__()
+    if stacked_sink is not None:
+        stacked_sink.write_frame(np.vstack([frame, pitch_panel(w, np.empty((0, 2)), np.empty(0, int), note=note)]))
+    sink.write_frame(frame)
+    return sink, stacked_sink
+
+
 def write_mot(rows: list[tuple], path: Path) -> None:
     with open(path, "w") as f:
         for frame, tid, x1, y1, x2, y2, conf in rows:
@@ -156,6 +180,13 @@ def track(
     )
     tracker = ByteTrackTracker(frame_rate=fps, track_activation_threshold=cfg.track_thresh)
     pitch = CameraTrack.from_json(homography) if homography else None
+    # a broadcast cuts between cameras: tracks start afresh in every shot (a player in the next
+    # shot is a new track), and close-ups, crowd shots and replays are not tracked at all
+    shot_list = pitch.shots if pitch is not None else []
+    shot_starts = {sh.start: i for i, sh in enumerate(shot_list)}
+    id_base = 0
+    notes = {"close": "No tactical view: close-up", "other": "No tactical view: other camera",
+             "replay": "Replay: not counted", "wide": "No tactical view: pitch not found"}
     ball_rows: list[tuple] = []
     ball_px: list[tuple] = []
 
@@ -164,6 +195,8 @@ def track(
     teams = TeamClassifier(clusters=2 if has_roles else 3)
     warm: list[np.ndarray] = []
     votes: dict[int, Counter] = defaultdict(Counter)
+    track_colours: dict[int, list] = defaultdict(list)
+    refit_at = 20
     keeper_votes: Counter = Counter()
     seen: Counter = Counter()
     rows: list[tuple] = []
@@ -192,16 +225,37 @@ def track(
             break
         if progress is not None and n % 25 == 0:
             progress(n, min(total, max_frames) if max_frames and total else total)
+        if n in shot_starts and n > 1:
+            tracker = ByteTrackTracker(frame_rate=fps, track_activation_threshold=cfg.track_thresh)
+            id_base = 100000 * shot_starts[n]
+            trail.clear()
+        if pitch is not None and shot_list and not pitch.tactical(n):
+            if video:
+                si = pitch.shot_index(n)
+                note = notes.get(shot_list[si].kind if si >= 0 else "other", notes["other"])
+                sink, stacked_sink = _write_plain(frame, out, fps, sink, stacked_sink, minimap and cfg.stacked, note)
+            continue
         boxes = detector(frame)
         if labels is not None:
             labels.add(n, frame, boxes)
         referee_boxes += int((boxes.kind == detectors.REFEREE).sum())
         on = boxes[np.isin(boxes.kind, [detectors.PLAYER, detectors.GOALKEEPER])]
         people = sv.Detections(xyxy=on.xyxy.reshape(-1, 4), confidence=on.confidence, class_id=on.kind)
-        people = tracker.update(people[on_pitch(frame, people.xyxy, cfg.min_grass)])
+        keep = on_pitch(frame, people.xyxy, cfg.min_grass)
+        if pitch is not None and len(people):
+            # with the camera known, people whose feet land off the pitch (crowd, stewards, the
+            # bench) are dropped before tracking, so they never reach the team split
+            feet_px = np.c_[(people.xyxy[:, 0] + people.xyxy[:, 2]) / 2, people.xyxy[:, 3]]
+            on = pitch.to_pitch(n, feet_px)
+            if on is not None:
+                on = np.asarray(on, float).reshape(-1, 2)
+                keep &= (on[:, 0] > -PITCH_MARGIN) & (on[:, 0] < 105 + PITCH_MARGIN) & (on[:, 1] > -PITCH_MARGIN) & (on[:, 1] < 68 + PITCH_MARGIN)
+        people = tracker.update(people[keep])
         b = boxes[boxes.kind == detectors.BALL]
         balls = sv.Detections(xyxy=b.xyxy.reshape(-1, 4), confidence=b.confidence, class_id=b.kind)
         people = people[people.tracker_id >= 0] if people.tracker_id is not None else people
+        if id_base and people.tracker_id is not None and len(people):
+            people.tracker_id = people.tracker_id + id_base
 
         # goalkeepers wear their own colours, so they stay out of the team split
         keeper = (
@@ -210,11 +264,21 @@ def track(
             else np.zeros(len(people), bool)
         )
         colours = [None if k else torso_colour(frame, bb) for bb, k in zip(people.xyxy, keeper, strict=True)]
-        if teams.model is None:
+        for c, tid in zip(colours, people.tracker_id, strict=True):
+            if c is not None and len(track_colours[int(tid)]) < 60:
+                track_colours[int(tid)].append(c)
+        if len(warm) < 6000:
             warm.extend(c for c in colours if c is not None)
-            if n >= cfg.warmup_frames and len(warm) >= 20:
-                teams.fit(np.array(warm))
-        if teams.model is not None:
+        # fit the shirt colours early for the video, then again as more players are seen: a fit
+        # on the first second alone can mistake a goalkeeper and a referee for a team
+        if (teams.model is None and n >= cfg.warmup_frames and len(warm) >= 20) or (teams.model is not None and len(warm) >= 2 * refit_at and len(warm) < 6000):
+            teams.fit(np.array(warm))
+            refit_at = len(warm)
+            # a new fit can number the clusters differently: every track votes again with all its colours
+            votes = defaultdict(Counter)
+            for tid, cols in track_colours.items():
+                votes[tid].update(int(t) for t in teams.predict(np.array(cols)))
+        elif teams.model is not None:
             ok = [i for i, c in enumerate(colours) if c is not None]
             if ok:
                 for i, t in zip(ok, teams.predict(np.array([colours[i] for i in ok])), strict=True):
@@ -229,17 +293,20 @@ def track(
         ball_m = None
         if pitch is not None and len(people):
             feet = np.c_[(people.xyxy[:, 0] + people.xyxy[:, 2]) / 2, people.xyxy[:, 3]]
-            feet_m = np.asarray(pitch.to_pitch(n, feet), float).reshape(-1, 2)
-            for tid, (x, y) in zip(people.tracker_id, feet_m, strict=True):
+            got = pitch.to_pitch(n, feet)
+            feet_m = np.asarray(got, float).reshape(-1, 2) if got is not None else np.empty((0, 2))
+            for tid, (x, y) in zip(people.tracker_id if got is not None else [], feet_m, strict=True):
                 positions.append((n, int(tid), float(x), float(y)))
         if len(balls):
             bb = balls.xyxy[int(np.argmax(balls.confidence))]
             ball_px.append((n, float((bb[0] + bb[2]) / 2), float(bb[3]), float(balls.confidence.max())))
         if pitch is not None and len(balls):
             bb = balls.xyxy[int(np.argmax(balls.confidence))]
-            bx, by = pitch.to_pitch(n, np.array([[(bb[0] + bb[2]) / 2, bb[3]]]))[0]
-            ball_rows.append((n, float(bx), float(by)))
-            ball_m = np.array([bx, by], float)
+            got = pitch.to_pitch(n, np.array([[(bb[0] + bb[2]) / 2, bb[3]]]))
+            if got is not None:
+                bx, by = got[0]
+                ball_rows.append((n, float(bx), float(by)))
+                ball_m = np.array([bx, by], float)
         ball_frames += int(len(balls) > 0)
 
         if pitch is not None:
@@ -259,7 +326,7 @@ def track(
                 sink.__enter__()
             shown = sv.Detections(xyxy=people.xyxy, class_id=team_now, tracker_id=people.tracker_id)
             canvas = ellipse.annotate(frame.copy(), shown)
-            canvas = label.annotate(canvas, shown, labels=[f"#{t}" for t in people.tracker_id])
+            canvas = label.annotate(canvas, shown, labels=[f"#{t % 100000}" for t in people.tracker_id])
             if len(balls):
                 canvas = triangle.annotate(canvas, balls[[int(np.argmax(balls.confidence))]])
             if stack:
@@ -269,7 +336,7 @@ def track(
                     canvas.shape[1],
                     feet_m,
                     team_now if len(feet_m) else np.empty(0, int),
-                    ids=[int(t) for t in people.tracker_id] if len(feet_m) else [],
+                    ids=[int(t) % 100000 for t in people.tracker_id] if len(feet_m) else [],
                     ball=ball_m,
                     trail=list(trail),
                 )
@@ -285,6 +352,12 @@ def track(
         stacked_sink.__exit__(None, None, None)
     elapsed = time.perf_counter() - started
 
+    if len(warm) >= 20:
+        # the final split uses every shirt seen, then each track votes with all its own colours
+        teams.fit(np.array(warm))
+        votes = defaultdict(Counter)
+        for tid, cols in track_colours.items():
+            votes[tid].update(int(t) for t in teams.predict(np.array(cols)))
     write_mot(rows, out / "tracks.txt")
     team_rows = [(tid, _majority(votes.get(tid)), seen[tid]) for tid in sorted(seen)]
     role = {tid: "goalkeeper" if keeper_votes[tid] > seen[tid] / 2 else "player" for tid in seen}
@@ -318,6 +391,12 @@ def track(
         **detectors.summary(detector),
         "config": asdict(cfg),
     }
+    if shot_list:
+        from .shots import summary as shot_summary
+        from .shots import to_json as shots_json
+
+        summary["shots"] = shots_json(shot_list)
+        summary["shot_summary"] = shot_summary(shot_list, fps)
     if positions:
         summary["calibration"] = pitch.summary()
         summary["tactics"] = tactics_from_folder(out, fps)["summary"]

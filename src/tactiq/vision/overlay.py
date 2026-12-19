@@ -208,6 +208,7 @@ def pitch_panel(
     trail: list | None = None,
     tilt: float = 0.16,
     label: str = "2D pitch, same moment",
+    note: str | None = None,
 ) -> np.ndarray:
     """The same moment on a dark, slightly tilted pitch, as wide as the video: a dot per player
     in team colours with its track number, the ball, and the ball's path over the last second.
@@ -255,6 +256,11 @@ def pitch_panel(
         u, v = to_px(ball)[0].astype(int)
         cv2.circle(panel, (int(u), int(v)), max(3, r - 2), PANEL_BGR, -1, aa)
         cv2.circle(panel, (int(u), int(v)), max(2, r - 3), INK_BGR, -1, aa)
+    if note:  # no tactical view in this shot: dim the pitch and say why
+        panel = (panel * 0.35 + np.array(PANEL_BGR) * 0.65).astype(np.uint8)
+        scale = font * 2.2
+        (tw, th), _ = cv2.getTextSize(note, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)
+        cv2.putText(panel, note, ((width - tw) // 2, (ph + th) // 2), cv2.FONT_HERSHEY_SIMPLEX, scale, INK_BGR, 2, aa)
     if label:
         cv2.putText(panel, label.upper(), (int(0.02 * width), int(0.06 * ph) + 8), cv2.FONT_HERSHEY_SIMPLEX,
                     font * 1.1, GOLD_BGR, 1, aa)
@@ -402,6 +408,7 @@ def live_json(
     events: list[dict] | None = None,
     out_fps: float | None = None,
     actions: dict | None = None,
+    shots: list[dict] | None = None,
 ) -> dict:
     """The synced match view: positions as the camera sees them (not mirrored by half), a few
     times a second, with the event log on the same clock.
@@ -515,4 +522,7 @@ def live_json(
         "frames": frames,
         "log": log,
         "hull": hull,
+        # camera shots of the whole video (frames counted from 1): the page dims the 2D pitch
+        # outside the wide ones and says why
+        "shots": [{"start": int(x["start"]), "end": int(x["end"]), "kind": x["kind"]} for x in shots or []],
     }

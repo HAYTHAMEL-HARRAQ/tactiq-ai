@@ -152,17 +152,52 @@ class Keyframe:
     h: np.ndarray  # image -> pitch
     n_points: int
     error_m: float
+    shot: int = -1  # index into CameraTrack.shots, -1 when the video has no shot list
 
 
 @dataclass
 class CameraTrack:
-    """Homographies at keyframes; frames in between are interpolated."""
+    """Homographies at keyframes; frames in between are interpolated.
+
+    With `shots` (a broadcast split at its camera cuts, see `shots.py`), interpolation stays
+    inside one shot, and frames outside the wide tactical shots have no camera at all:
+    `homography_at` returns None there, so nothing is projected from a close-up or a replay."""
 
     keyframes: list[Keyframe] = field(default_factory=list)
     image_size: tuple[int, int] = (1920, 1080)
+    shots: list = field(default_factory=list)  # shots.Shot
+    _by_shot: dict | None = field(default=None, repr=False, compare=False)
+
+    def _shot_keyframes(self, i: int) -> list[Keyframe]:
+        if self._by_shot is None:
+            self._by_shot = {}
+            for k in self.keyframes:
+                self._by_shot.setdefault(k.shot, []).append(k)
+        return self._by_shot.get(i, [])
+
+    def shot_index(self, frame: int) -> int:
+        """Index of the shot holding `frame`, or -1."""
+        lo, hi = 0, len(self.shots) - 1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            sh = self.shots[mid]
+            if frame < sh.start:
+                hi = mid - 1
+            elif frame > sh.end:
+                lo = mid + 1
+            else:
+                return mid
+        return -1
+
+    def tactical(self, frame: int) -> bool:
+        """Whether `frame` is in a wide shot that can be mapped (always true without a shot list)."""
+        if not self.shots:
+            return True
+        i = self.shot_index(frame)
+        return i >= 0 and self.shots[i].tactical and bool(self._shot_keyframes(i))
 
     def add(
-        self, frame: int, image_pts, pitch_pts, min_inliers: int = 4, max_error: float | None = None, **fit_kw
+        self, frame: int, image_pts, pitch_pts, min_inliers: int = 4, max_error: float | None = None, shot: int = -1, **fit_kw
     ) -> Keyframe | None:
         """Fit one keyframe. It is kept only with at least `min_inliers` landmarks and, when
         given, a mean reprojection error under `max_error` metres; a rejected keyframe is
@@ -170,12 +205,13 @@ class CameraTrack:
         h, inl = fit_homography(image_pts, pitch_pts, **fit_kw)
         img = np.asarray(image_pts, float)[inl]
         kf = Keyframe(
-            int(frame), h, int(inl.sum()), reprojection_error(h, img, np.asarray(pitch_pts, float)[inl])
+            int(frame), h, int(inl.sum()), reprojection_error(h, img, np.asarray(pitch_pts, float)[inl]), int(shot)
         )
         if kf.n_points < min_inliers or (max_error is not None and kf.error_m > max_error):
             return None
         self.keyframes.append(kf)
         self.keyframes.sort(key=lambda k: k.frame)
+        self._by_shot = None
         return kf
 
     def _grid(self) -> np.ndarray:
@@ -185,13 +221,21 @@ class CameraTrack:
             [[x, y] for x in (0.1 * w, 0.5 * w, 0.9 * w) for y in (0.35 * hgt, 0.65 * hgt, 0.95 * hgt)]
         )
 
-    def homography_at(self, frame: int) -> np.ndarray:
+    def homography_at(self, frame: int) -> np.ndarray | None:
         """The camera at any frame. Between two keyframes, the pitch positions of a grid of
         image points move in a straight line from one homography to the next, and the
-        homography is refitted on them; this follows a pan or a zoom."""
+        homography is refitted on them; this follows a pan or a zoom. None for a frame outside
+        the wide shots of a video with a shot list."""
         ks = self.keyframes
         if not ks:
             raise ValueError("no keyframes")
+        if self.shots:
+            i = self.shot_index(frame)
+            if i < 0 or not self.shots[i].tactical:
+                return None
+            ks = self._shot_keyframes(i)
+            if not ks:
+                return None
         if frame <= ks[0].frame:
             return ks[0].h
         if frame >= ks[-1].frame:
@@ -207,13 +251,18 @@ class CameraTrack:
         # passes each keyframe's landmark noise on to the frames around it (tried on Metrica)
         return _dlt(grid, (1 - t) * pa + t * pb)
 
-    def to_pitch(self, frame: int, points) -> np.ndarray:
-        return project(self.homography_at(frame), points)
+    def to_pitch(self, frame: int, points) -> np.ndarray | None:
+        h = self.homography_at(frame)
+        return None if h is None else project(h, points)
 
     @classmethod
     def from_json(cls, path: str | Path) -> CameraTrack:
         d = json.loads(Path(path).read_text())
         cam = cls(image_size=tuple(d.get("image_size", (1920, 1080))))
+        if d.get("shots"):
+            from .shots import from_json as shots_from_json
+
+            cam.shots = shots_from_json(d["shots"])
         if "keyframes" not in d:  # the older single-frame format: {"image": [...], "pitch": [...]}
             cam.add(1, d["image"], d["pitch"])
             return cam
@@ -225,7 +274,7 @@ class CameraTrack:
                     raise ValueError(f"unknown landmarks: {sorted(unknown)}; see calibration.LANDMARKS")
                 cam.add(k["frame"], [k["points"][n] for n in names], [LANDMARKS[n] for n in names])
             else:
-                cam.add(k["frame"], k["image"], k["pitch"])
+                cam.add(k["frame"], k["image"], k["pitch"], shot=k.get("shot", -1))
         return cam
 
     def summary(self) -> dict:

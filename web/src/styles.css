@@ -492,3 +492,11 @@ table.league tr.me td { background: rgba(34, 211, 127, 0.09); }
 .steps small { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 .names-pop { position: relative; z-index: 5; min-width: min(100%, 440px); }
 @media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- camera shots on the live view */
+.live-stage { position: relative; }
+.no-view { position: absolute; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center; gap: 6px; padding: var(--s5); text-align: center; background: rgba(8, 14, 28, 0.78); backdrop-filter: blur(2px); }
+.no-view b { font-size: 1.15rem; }
+.no-view span { max-width: 380px; color: var(--muted); font-size: var(--t-sm); line-height: 1.5; }
+.shot-band { position: absolute; top: 0; bottom: 0; background: rgba(138, 148, 166, 0.35); pointer-events: auto; }
+.shot-band.replay { background: repeating-linear-gradient(135deg, rgba(250, 204, 21, 0.35) 0 4px, transparent 4px 8px); }

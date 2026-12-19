@@ -5,13 +5,13 @@ import type { MatchRow } from "./types";
 
 export const statusText = (m: MatchRow, auto: boolean) => {
   if (m.status === "processing") return `${m.stage ?? "working"} ${Math.round(m.progress * 100)}%`;
-  if (m.status === "uploaded") return m.calibrated || auto ? "Ready to analyse" : "Needs pitch points";
+  if (m.status === "uploaded") return auto ? "Ready to analyse" : "Waiting";
   if (m.status === "done") return "Analysed";
   if (m.status === "failed") return "Stopped";
   return m.status === "queued" ? "Queued" : m.status;
 };
 const statusClass = (m: MatchRow) => `status ${m.status === "done" ? "done" : m.status === "processing" || m.status === "queued" ? "processing" : m.status === "failed" ? "failed" : ""}`;
-const href = (m: MatchRow) => (m.status === "uploaded" ? `#/match/${m.id}/calibrate` : `#/match/${m.id}`);
+const href = (m: MatchRow) => `#/match/${m.id}`;
 
 const useAuto = () => {
   const [auto, setAuto] = useState(false);
@@ -185,8 +185,6 @@ export const Matches = ({ rows, setRows, error, query }: {
 
 /** Upload a match video: drop it on the pitch and the analysis starts by itself. */
 export const Upload = () => {
-  const [auto, setAuto] = useState<boolean | null>(null);
-  useEffect(() => { api.health().then((h) => setAuto(Boolean(h.auto_pitch))).catch(() => setAuto(null)); }, []);
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -202,7 +200,7 @@ export const Upload = () => {
     setFile(f);
     setSent(0);
     api.uploadVideo(f, setSent)
-      .then((m) => { window.location.hash = m.status === "uploaded" ? `#/match/${m.id}/calibrate` : `#/match/${m.id}`; })
+      .then((m) => { window.location.hash = `#/match/${m.id}`; })
       .catch((e: Error) => { setError(e.message); setFile(null); });
   };
   const busy = file !== null;
@@ -245,7 +243,7 @@ export const Upload = () => {
             <>
               <b>Drop a match video on the pitch</b>
               <button className="btn primary big" onClick={() => input.current?.click()}><Icon.plus />Choose a video</button>
-              <small>MP4, MOV, MKV or WebM. {auto === false ? "You'll mark a few pitch lines first, then it runs." : "The analysis starts as soon as it's uploaded: pitch, players, teams, ball and every measure."}</small>
+              <small>MP4, MOV, MKV or WebM. The analysis starts as soon as it's uploaded. Broadcast footage is fine: camera cuts, close-ups and replays are found and left out of the map.</small>
             </>
           )}
         </div>

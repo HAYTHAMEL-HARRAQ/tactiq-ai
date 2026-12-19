@@ -243,27 +243,42 @@ def auto_calibration(
     max_error: float = 1.5,
     min_points: int = 4,
     progress: Callable[[float], None] | None = None,
+    min_found: float = 0.4,
 ) -> dict:
-    """A calibration (the JSON a clicked one makes, with `image`/`pitch` keyframes) from the
-    pitch model run on one frame every `every_s` seconds. Frame numbers start at 1, as in
-    `tracking.track`. Raises ValueError when no frame gives a usable camera."""
+    """The camera of a broadcast, shot by shot.
+
+    First the video is split at its camera cuts (`shots.py`). Then the pitch model runs on the
+    first moments of every shot with grass in view and on one frame every `every_s` seconds
+    after that, so the camera is found again at each cut and followed through pans and zooms.
+    A shot is ``wide`` when the model places the camera on at least `min_found` of its frames;
+    only wide shots keep keyframes, and wide shots that repeat earlier pictures become replays.
+    Frame numbers start at 1, as in `tracking.track`. Raises ValueError when no shot is wide."""
     import cv2
 
-    cap = cv2.VideoCapture(str(source))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if max_frames:
-        total = min(total, max_frames) if total else max_frames
+    from . import shots as shots_mod
+
+    scan = shots_mod.scan_file(source, max_frames, progress=(lambda f: progress(0.3 * f)) if progress else None)
+    shots = shots_mod.split(scan)
+    fps = scan.fps
     step = max(1, round(fps * every_s))
+    want: dict[int, int] = {}  # frame -> shot index
+    for i, sh in enumerate(shots):
+        if sh.kind != "close":
+            continue
+        first = min(sh.end, sh.start + max(1, int(0.2 * fps)))
+        frames = {first, *range(first, sh.end + 1, step), max(first, sh.end - int(0.2 * fps))}
+        for f in frames:
+            want[f] = i
+    cap = cv2.VideoCapture(str(source))
     size: tuple[int, int] | None = None
     cam = CameraTrack()
-    keyframes, tried, n = [], 0, 0
+    found: dict[int, list] = {}
+    last = max(want) if want else 0
     try:
-        while True:
+        n = 0
+        while n < last:
             n += 1
-            if total and n > total:
-                break
-            if (n - 1) % step:
+            if n not in want:
                 if not cap.grab():
                     break
                 continue
@@ -271,30 +286,53 @@ def auto_calibration(
             if not ok:
                 break
             size = size or (frame.shape[1], frame.shape[0])
-            tried += 1
+            i = want[n]
+            shots[i].checked += 1
             img, pitch, _ = model(frame)
+            kf = None
             if len(img) >= min_points:
                 try:
-                    kf = cam.add(n, img, pitch, min_inliers=min_points, max_error=max_error)
+                    kf = cam.add(n, img, pitch, min_inliers=min_points, max_error=max_error, shot=i)
                 except (ValueError, np.linalg.LinAlgError):
                     kf = None
-                if kf is not None:
-                    keyframes.append({"frame": n, "image": img.round(1).tolist(), "pitch": pitch.tolist()})
-            if progress and total:
-                progress(min(0.99, n / total))
+            if kf is not None:
+                shots[i].found += 1
+                found.setdefault(i, []).append({"frame": n, "shot": i, "image": img.round(1).tolist(), "pitch": pitch.tolist()})
+            if progress:
+                progress(0.3 + 0.7 * min(0.99, n / last))
     finally:
         cap.release()
+    keyframes = []
+    for i, sh in enumerate(shots):
+        if sh.kind == "close" and sh.checked and sh.found / sh.checked >= min_found:
+            sh.kind = "wide"
+            keyframes += found.get(i, [])
+        elif sh.kind == "close":
+            sh.note = "the camera could not be placed: close-up or unusual angle"
+    shots_mod.mark_replays(shots, scan)
+    keyframes = [k for k in keyframes if shots[k["shot"]].kind == "wide"]
+    if size is None:
+        cap = cv2.VideoCapture(str(source))
+        ok, frame = cap.read()
+        cap.release()
+        size = (frame.shape[1], frame.shape[0]) if ok else (1920, 1080)
     if not keyframes:
         raise ValueError(
-            f"the pitch model found no usable pitch markings in {tried} frames: try a wide broadcast "
-            "view, or click the landmarks yourself on the calibration page"
+            f"no wide view of the pitch in this video: {len(shots)} camera shots, none where the pitch "
+            "lines could be found. The analysis needs the main broadcast camera or a tactical camera."
         )
+    fitted = CameraTrack()
+    for k in keyframes:
+        fitted.add(k["frame"], k["image"], k["pitch"], shot=k["shot"])
     return {
-        "image_size": list(size or (1920, 1080)),
+        "image_size": list(size),
         "source": "pitch-model",
-        "frames_checked": tried,
+        "frame_rate": fps,
+        "frames_checked": sum(sh.checked for sh in shots),
+        "shots": shots_mod.to_json(shots),
+        "shot_summary": shots_mod.summary(shots, fps),
         "keyframes": keyframes,
-        "fit": cam.summary(),
+        "fit": fitted.summary(),
     }
 
 

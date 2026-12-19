@@ -20,10 +20,9 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 
-from ..vision.calibration import LANDMARKS, fit_homography, reprojection_error
 from . import db, worker
 
 VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
@@ -207,7 +206,7 @@ async def upload(
     max_frames: int | None = Form(None),
     start: bool = Form(True),
 ):
-    """Save the video and, when the pitch model is installed, queue the analysis straight away."""
+    """Save the video and queue the analysis straight away; the pitch is found automatically."""
     name = _safe_name(video.filename or "video.mp4")
     if Path(name).suffix.lower() not in VIDEO_TYPES:
         raise HTTPException(400, f"expected a video file ({', '.join(sorted(VIDEO_TYPES))})")
@@ -234,12 +233,8 @@ async def upload(
                 _delete(match_id)
                 raise HTTPException(413, f"video is larger than {MAX_UPLOAD_MB} MB")
             f.write(chunk)
-    if start:
-        from ..vision.pitch_model import default_pitch_weights
-
-        # queued only once the whole file is on disk, so the worker never reads half a video
-        if default_pitch_weights() is not None:
-            db.update(match_id, status="queued", stage="queued", progress=0.0)
+    if start:  # queued only once the whole file is on disk, so the worker never reads half a video
+        db.update(match_id, status="queued", stage="queued", progress=0.0)
     return _get(match_id).public()
 
 
@@ -306,19 +301,7 @@ def delete_match(match_id: int):
     return Response(status_code=204)
 
 
-# --------------------------------------------------------------------------- calibration
-
-
-@app.get("/api/landmarks")
-def landmarks():
-    """Named pitch points (metres, 105 x 68, origin at the far-left corner) that can be clicked."""
-    from ..vision.pitch_model import default_pitch_weights
-
-    return {
-        "pitch_m": [105.0, 68.0],
-        "landmarks": {k: list(v) for k, v in LANDMARKS.items()},
-        "auto_pitch": default_pitch_weights() is not None,
-    }
+# --------------------------------------------------------------------------- frames and the pitch check
 
 
 @app.get("/api/matches/{match_id}/frame.jpg")
@@ -449,40 +432,6 @@ def pitch_frame(match_id: int, t: float = 0.0):
     )
 
 
-class Calibration(BaseModel):
-    image_size: tuple[int, int]
-    points: dict[str, tuple[float, float]] = Field(description="landmark name -> [x, y] in image pixels")
-    frame: int = 1
-
-
-@app.put("/api/matches/{match_id}/calibration")
-def calibrate(match_id: int, body: Calibration):
-    unknown = sorted(set(body.points) - set(LANDMARKS))
-    if unknown:
-        raise HTTPException(400, f"unknown landmarks: {unknown}")
-    if len(body.points) < 4:
-        raise HTTPException(400, "click at least 4 landmarks (6 or more is better)")
-    names = list(body.points)
-    img = [body.points[n] for n in names]
-    pitch = [LANDMARKS[n] for n in names]
-    try:
-        h, inliers = fit_homography(img, pitch)
-    except Exception as e:
-        raise HTTPException(400, f"those points do not give a usable camera: {e}") from e
-    err = reprojection_error(h, img, pitch)
-    _get(match_id)
-    cal = {"image_size": list(body.image_size), "keyframes": [{"frame": body.frame, "points": body.points}]}
-    db.update(match_id, calibration=cal)
-    return {
-        "ok": True,
-        "points": len(names),
-        "inliers": int(inliers.sum()),
-        "mean_error_m": round(err, 2),
-        "outliers": [n for n, ok in zip(names, inliers, strict=True) if not ok],
-        "hint": "good" if err < 1.0 else "check the points: an error over 1 m usually means a wrong label",
-    }
-
-
 # --------------------------------------------------------------------------- processing
 
 
@@ -491,11 +440,6 @@ def process(match_id: int):
     m = _get(match_id)
     if m.status in ("queued", "processing"):
         raise HTTPException(409, f"already {m.status}")
-    if m.kind == "video" and not m.calibration:
-        from ..vision.pitch_model import default_pitch_weights
-
-        if default_pitch_weights() is None:
-            raise HTTPException(400, "calibrate the camera first")
     db.update(match_id, status="queued", stage="queued", progress=0.0, error=None)
     return _get(match_id).public()
 

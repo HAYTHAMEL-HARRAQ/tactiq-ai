@@ -185,6 +185,8 @@ export type Live = {
   log: LiveEntry[];
   /** [frame, team, convex hull area of the outfield players in m²], twice a second */
   hull?: [number, number, number][];
+  /** camera shots of the whole video, frames from 1: only "wide" ones are mapped and counted */
+  shots?: { start: number; end: number; kind: "wide" | "close" | "other" | "replay" }[];
 };
 
 // ---------------------------------------------------------------- player and team stats
