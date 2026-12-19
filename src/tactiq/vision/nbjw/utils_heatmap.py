@@ -173,7 +173,9 @@ def get_keypoints_from_heatmap_batch_maxpool(
     # exclude border keypoints by padding with highest possible value
     # bc the borders are more susceptible to noise and could result in false positives
     padded_heatmap = torch.nn.functional.pad(heatmap, (pad, pad, pad, pad), mode="constant", value=1.0)
-    max_pooled_heatmap = torch.nn.functional.max_pool2d(padded_heatmap, kernel, stride=1, padding=0)
+    # a square max-pool done as two 1-D passes (rows, then columns): the same result, many times faster on a CPU
+    max_pooled_heatmap = torch.nn.functional.max_pool2d(
+        torch.nn.functional.max_pool2d(padded_heatmap, (1, kernel), stride=1, padding=0), (kernel, 1), stride=1, padding=0)
     # if the value equals the original value, it is the local maximum
     local_maxima = max_pooled_heatmap == heatmap
     # all values to zero that are not local maxima
@@ -239,7 +241,9 @@ def get_keypoints_from_heatmap_batch_maxpool_l(
     kernel = min_keypoint_pixel_distance * 2 + 1
     pad = int((kernel-1)/2)
 
-    max_pooled_heatmap = torch.nn.functional.max_pool2d(heatmap, kernel, stride=1, padding=pad)
+    # a square max-pool done as two 1-D passes (rows, then columns): the same result, many times faster on a CPU
+    max_pooled_heatmap = torch.nn.functional.max_pool2d(
+        torch.nn.functional.max_pool2d(heatmap, (1, kernel), stride=1, padding=(0, pad)), (kernel, 1), stride=1, padding=(pad, 0))
     # if the value equals the original value, it is the local maximum
     local_maxima = max_pooled_heatmap == heatmap
 

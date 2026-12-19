@@ -213,6 +213,9 @@ def _seconds(source, max_frames: int | None) -> float:
     return (min(n, max_frames) if max_frames else n) / fps
 
 
+_PITCH_MODELS: dict = {}
+
+
 def auto_pitch(source, weights: str, max_frames: int | None, progress) -> dict:
     """A calibration from the pitch keypoint model, made on the copy that will be tracked."""
     from ..vision.pitch_model import PitchModel, auto_calibration, every_s_for
@@ -221,7 +224,12 @@ def auto_pitch(source, weights: str, max_frames: int | None, progress) -> dict:
     every = _env_float("TACTIQ_PITCH_EVERY_S") or every_s_for(weights)
     if not _env_float("TACTIQ_PITCH_EVERY_S") and os.environ.get("TACTIQ_FLOW", "1") == "0" and _seconds(source, max_frames) <= 180:
         every = min(every, 1.0)  # without optical flow, short clips read the pitch every second
-    model = PitchModel(weights)
+    # the models stay loaded between matches: loading the SoccerNet pair takes 15 to 20 s each time
+    model = _PITCH_MODELS.get(weights)
+    if model is None:
+        model = _PITCH_MODELS[weights] = PitchModel(weights)
+    if getattr(model, "used", None) is not None:
+        model.used = dict.fromkeys(model.used, 0)
     cal = auto_calibration(
         source, model, every_s=every, max_frames=max_frames, progress=lambda f: progress("finding the pitch", f)
     )

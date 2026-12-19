@@ -6,7 +6,8 @@ Leveraging Geometric Properties", CVPR Workshops 2024.
 Licence: GNU General Public License v2.0 (the `LICENSE` file in this folder).
 
 Copied unchanged: `cls_hrnet.py`, `cls_hrnet_l.py` (from `model/`), `utils_calib.py`,
-`utils_heatmap.py` (from `utils/`), `hrnetv2_w48.yaml`, `hrnetv2_w48_l.yaml` (from `config/`).
+`hrnetv2_w48.yaml`, `hrnetv2_w48_l.yaml` (from `config/`). Copied from `utils/` and changed:
+`utils_heatmap.py`, whose two square max-pools are done as two 1-D passes (same result, faster on a CPU).
 
 Weights, downloaded at build time from the v1.0.0 release, not committed:
 

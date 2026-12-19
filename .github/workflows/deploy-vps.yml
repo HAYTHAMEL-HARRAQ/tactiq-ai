@@ -23,8 +23,17 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
+      # restarting the worker would stop an analysis halfway: wait (up to 40 min) for a running one to finish
+      - name: Wait for a running analysis
+        run: |
+          for i in $(seq 1 80); do
+            n=$(curl -fsS --max-time 10 "http://$VPS_HOST:$PORT/api/matches" | jq '[.[] | select(.status=="processing")] | length' 2>/dev/null || echo 0)
+            [ "${n:-0}" = "0" ] && break
+            echo "an analysis is running ($n): waiting"; sleep 30
+          done
+
       - name: Check the secret is set
         env:
           SSHPASS: ${{ secrets.VPS_PASSWORD }}

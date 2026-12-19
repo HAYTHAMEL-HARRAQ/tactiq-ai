@@ -113,7 +113,7 @@ def default_pitch_weights() -> str | None:
 
 
 def every_s_for(weights: str) -> float:
-    """How often to read a frame: the SoccerNet models are slow on a CPU (about 7 s a frame), so
+    """How often to read a frame: the SoccerNet models are slow on a CPU (about 4 s a frame), so
     every 2 s whenever they may run, alone or as the YOLO model's fallback; optical flow follows
     the camera in between. A YOLO model alone is fast: every second."""
     if Path(weights).is_dir() or _usable(NBJW_DIR):
@@ -212,8 +212,9 @@ class SoccerNetPitch:
         self.kp.load_state_dict(torch.load(Path(folder) / "SV_kp", map_location=device))
         self.lines = get_cls_net_l(yaml.safe_load((here / "hrnetv2_w48_l.yaml").read_text()))
         self.lines.load_state_dict(torch.load(Path(folder) / "SV_lines", map_location=device))
-        self.kp.to(device).eval()
-        self.lines.to(device).eval()
+        # channels-last memory layout: the same networks, about a third faster on a CPU
+        self.kp.to(device).eval().to(memory_format=torch.channels_last)
+        self.lines.to(device).eval().to(memory_format=torch.channels_last)
         self._cam = None
         self._size: tuple[int, int] | None = None
 
@@ -237,7 +238,8 @@ class SoccerNetPitch:
             self._size = (w0, h0)
         rgb = cv2.cvtColor(cv2.resize(frame, (960, 540), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
         x = torch.from_numpy(rgb).permute(2, 0, 1).float().div(255.0).unsqueeze(0).to(self.device)
-        with torch.no_grad():
+        x = x.contiguous(memory_format=torch.channels_last)
+        with torch.inference_mode():
             hk = self.kp(x)
             hl = self.lines(x)
         kp = coords_to_dict(get_keypoints_from_heatmap_batch_maxpool(hk[:, :-1, :, :]), threshold=self.kp_threshold)
@@ -314,6 +316,30 @@ def select(xy: np.ndarray, conf: np.ndarray, min_conf: float) -> tuple[np.ndarra
     return xy[idx], PITCH_XY[idx], conf[idx]
 
 
+def _remember(shot, scan, seen: list, hstep: int, min_found: float) -> None:
+    if getattr(shot, "_remembered", False) or shot.kind != "close" or not shot.checked or shot.found / shot.checked < min_found:
+        return
+    shot._remembered = True
+    seen.extend((shot.start + k * hstep, h) for k, h in enumerate(scan.dhash[shot.start - 1 : shot.end : hstep]))
+
+
+def _repeats(shot, scan, seen: list, fps: float) -> bool:
+    """Whether a shot shows pictures already seen in an earlier wide shot (see `shots.mark_replays`)."""
+    from . import shots as shots_mod
+
+    if not seen:
+        return False
+    hstep = max(1, int(fps // 5))
+    hashes = scan.dhash[shot.start - 1 : shot.end : hstep]
+    look = int(shots_mod.REPLAY_LOOKBACK_S * fps)
+    recent = np.array([h for f, h in seen if shot.start - f <= look], dtype=np.uint64)
+    if not len(recent) or not len(hashes):
+        return False
+    hits = sum(int(min(bin(int(v)).count("1") for v in np.bitwise_xor(recent, np.uint64(h))) <= shots_mod.REPLAY_MATCH_BITS)
+               for h in hashes)
+    return hits / len(hashes) >= shots_mod.REPLAY_SHARE
+
+
 def auto_calibration(
     source: str | Path,
     model: Callable[[np.ndarray], tuple[np.ndarray, np.ndarray, np.ndarray]],
@@ -345,9 +371,16 @@ def auto_calibration(
         if sh.kind != "close":
             continue
         first = min(sh.end, sh.start + max(1, int(0.2 * fps)))
-        frames = {first, *range(first, sh.end + 1, step), max(first, sh.end - int(0.2 * fps))}
+        frames = list(range(first, sh.end + 1, step))
+        end = max(first, sh.end - int(0.2 * fps))
+        if end - frames[-1] > step // 2:  # the shot's last moments, unless a read is already close to them
+            frames.append(end)
         for f in frames:
             want[f] = i
+    # a shot that repeats the pictures of an earlier wide shot is a replay: known before the model
+    # runs on it, so its frames are not read at all
+    seen_hash: list[tuple[int, int]] = []
+    hstep = max(1, int(fps // 5))
     cap = cv2.VideoCapture(str(source))
     size: tuple[int, int] | None = None
     cam = CameraTrack()
@@ -366,6 +399,14 @@ def auto_calibration(
                 break
             size = size or (frame.shape[1], frame.shape[0])
             i = want[n]
+            if shots[i].kind == "replay":
+                continue
+            if shots[i].checked == 0:
+                for j in range(i):  # earlier shots are finished: the wide ones are what replays repeat
+                    _remember(shots[j], scan, seen_hash, hstep, min_found)
+                if _repeats(shots[i], scan, seen_hash, fps):
+                    shots[i].kind, shots[i].note = "replay", "repeats earlier pictures"
+                    continue
             shots[i].checked += 1
             img, pitch, _ = model(frame)
             kf = None
@@ -383,6 +424,8 @@ def auto_calibration(
         cap.release()
     keyframes = []
     for i, sh in enumerate(shots):
+        if sh.kind == "replay":
+            continue
         if sh.kind == "close" and sh.checked and sh.found / sh.checked >= min_found:
             sh.kind = "wide"
             keyframes += found.get(i, [])
