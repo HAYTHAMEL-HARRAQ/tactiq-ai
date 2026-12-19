@@ -277,7 +277,7 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
   const inView = (tm: number) => dots.filter((d) => live.tracks[d.k]?.team === tm).length;
 
   return (
-    <div className="analysis">
+    <div className="analysis live-view">
       <div className="stack live-pair">
         {video && (
           <div className="card" style={{ padding: 0, overflow: "hidden" }}>
