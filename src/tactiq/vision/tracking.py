@@ -52,7 +52,6 @@ from .teams import TeamClassifier, on_pitch, overlapping, torso_colour
 log = logging.getLogger(__name__)
 
 LENGTH_M = 105.0
-REF_MIN_CROPS, REF_MIN_GAP = 15, 22.0  # a referee: seen for 15+ shirt crops, far from both kits
 TEAM_COLOURS = ("#3f9be8", "#ee7333", "#a3a3a3")  # team 0, team 1, unassigned
 
 
@@ -487,46 +486,21 @@ def track(
         top_kit = max(v.get(0, 0), v.get(1, 0))
         if referee_votes[tid] >= 0.3 * seen[tid] and top_kit < 0.6 * max(sum(v.values()), 1):
             role[tid] = "referee"
-    # referees wear a colour apart from both teams: a track whose shirt stays far from both kits over
-    # its whole life is a referee (or, standing in a penalty area, a goalkeeper: see below). At most
-    # three per camera shot (referee and linesmen), the furthest first
-    by_tid: dict = defaultdict(list)
-    for _, tid, x, y in positions:
-        by_tid[tid].append((x, y))
-
-    def in_box(tid) -> bool:
-        xy = np.array(by_tid.get(tid, []), float).reshape(-1, 2)
-        if len(xy) < 5:
-            return False
-        box = ((xy[:, 0] < 16.5) | (xy[:, 0] > 105 - 16.5)) & (np.abs(xy[:, 1] - 34) < 20.16)
-        return bool(box.mean() > 0.6)
-
-    kit_gaps: dict = {}
-    if teams.model is not None:
-        gap = {tid: teams.kit_gap(np.array(cols)) for tid, cols in track_colours.items()
-               if len(cols) >= REF_MIN_CROPS and role.get(tid) == "player"}
-        if len(gap) >= 6:
-            g = np.array(list(gap.values()))
-            med = float(np.median(g))
-            cut = max(REF_MIN_GAP, med + 4 * float(np.median(np.abs(g - med))))
-            per_shot: Counter = Counter()
-            for tid, d in sorted(gap.items(), key=lambda kv: -kv[1]):
-                if d < cut:
-                    break
-                kit_gaps[tid] = round(d, 1)
-                if in_box(tid):
-                    role[tid] = "goalkeeper"
-                elif per_shot[tid // 100000] < 3:
-                    role[tid] = "referee"
-                    per_shot[tid // 100000] += 1
-    # referees are in no team; a keeper found by his colour gets the team whose goal he guards
-    team_rows = [(tid, 2 if role[tid] == "referee" or tid in kit_gaps else tm, c) for tid, tm, c in team_rows]
+    team_rows = [(tid, 2 if role[tid] == "referee" else tm, c) for tid, tm, c in team_rows]
     # a track in neither kit that stands in a penalty area is the goalkeeper the detector didn't
     # label (keepers wear their own colours): marked so, the analysis gives it the team whose
     # goal it guards, and it is not shown grey
-    for tid, tm, _ in team_rows:
-        if tm == 2 and role.get(tid) == "player" and in_box(tid):
-            role[tid] = "goalkeeper"
+    if positions:
+        by_tid: dict = defaultdict(list)
+        for _, tid, x, y in positions:
+            by_tid[tid].append((x, y))
+        for tid, tm, n_seen in team_rows:
+            if tm in (0, 1) or role.get(tid) != "player" or len(by_tid.get(tid, [])) < 5:
+                continue
+            xy = np.array(by_tid[tid])
+            in_box = ((xy[:, 0] < 16.5) | (xy[:, 0] > 105 - 16.5)) & (np.abs(xy[:, 1] - 34) < 20.16)
+            if in_box.mean() > 0.6:
+                role[tid] = "goalkeeper"
     if video:
         final = {tid: tm for tid, tm, _ in team_rows}
         keepers = [t for t, r in role.items() if r == "goalkeeper"]
@@ -581,7 +555,6 @@ def track(
         "kit_colours": {str(k): v for k, v in teams.kit_hex().items()},
         "goalkeeper_tracks": sorted(t for t, r in role.items() if r == "goalkeeper"),
         "referee_tracks": sorted(t for t, r in role.items() if r == "referee"),
-        "apart_from_both_kits": {str(k): v for k, v in kit_gaps.items()},
         **detectors.summary(detector),
         "config": asdict(cfg),
     }
