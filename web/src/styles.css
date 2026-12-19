@@ -460,3 +460,35 @@ table.league tr.me td { background: rgba(34, 211, 127, 0.09); }
   .club-head { gap: var(--s3); padding: var(--s4); }
   .mline { grid-template-columns: auto 1fr 70px 1fr auto; gap: var(--s2); }
 }
+
+/* ---------------------------------------------------------------- upload: drop on the pitch */
+.dropzone { position: relative; display: grid; place-items: center; min-height: min(62vh, 560px); aspect-ratio: 105 / 68; max-width: 100%; margin: 0 auto var(--s4); border-radius: 14px; overflow: hidden; background: radial-gradient(ellipse at center, rgba(34, 211, 127, 0.05), transparent 70%), var(--panel); border: 1px solid var(--line); transition: border-color 0.15s, background-color 0.15s; }
+.dz-pitch, .dz-circle { position: absolute; pointer-events: none; }
+.dz-pitch { inset: 14px; width: calc(100% - 28px); height: calc(100% - 28px); }
+.dz-lines rect, .dz-lines line, .dz-circle circle { fill: none; stroke: rgba(232, 237, 245, 0.18); stroke-width: 0.35; vector-effect: non-scaling-stroke; transition: stroke 0.2s; }
+.dz-lines rect, .dz-lines line { stroke-width: 1.5px; }
+.dz-circle { width: 18%; aspect-ratio: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+.dz-circle circle { stroke-width: 1.5px; }
+.dz-fill { fill: rgba(34, 211, 127, 0.14); transition: width 0.25s linear; }
+.dropzone.over { border-color: var(--accent); background-color: rgba(34, 211, 127, 0.05); }
+.dropzone.over .dz-lines rect, .dropzone.over .dz-lines line, .dropzone.over .dz-circle circle,
+.dropzone.busy .dz-lines rect, .dropzone.busy .dz-lines line, .dropzone.busy .dz-circle circle { stroke: rgba(34, 211, 127, 0.7); }
+.dz-text { position: relative; display: grid; justify-items: center; gap: var(--s3); max-width: 460px; padding: var(--s5); text-align: center; }
+.dz-text b { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.01em; }
+.dz-text small { color: var(--muted); font-size: var(--t-sm); line-height: 1.5; }
+.dz-text .dz-pct { font-size: 3.2rem; line-height: 1; font-variant-numeric: tabular-nums; color: var(--accent); }
+.dz-note { text-align: center; }
+@media (max-width: 640px) { .dropzone { aspect-ratio: auto; min-height: 380px; } .dz-text b { font-size: 1.1rem; } }
+@media (prefers-reduced-motion: reduce) { .dz-fill, .dropzone { transition: none; } }
+
+/* ---------------------------------------------------------------- analysis progress, renaming */
+.steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--s2); margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { display: grid; gap: 4px; padding: var(--s3); border: 1px solid var(--line); border-radius: 10px; color: var(--muted); counter-increment: step; font-size: var(--t-sm); }
+.steps li::before { content: counter(step); display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); font-size: var(--t-xs); font-weight: 700; }
+.steps li.done { color: var(--text); }
+.steps li.done::before { content: "✓"; background: var(--accent); border-color: var(--accent); color: #06110b; }
+.steps li.now { color: var(--text); border-color: var(--accent); }
+.steps li.now::before { border-color: var(--accent); color: var(--accent); }
+.steps small { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.names-pop { position: relative; z-index: 5; min-width: min(100%, 440px); }
+@media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }

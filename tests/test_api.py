@@ -14,7 +14,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TACTIQ_WORKER", "inline")
     from tactiq.api import app as app_mod
     from tactiq.api import db
+    from tactiq.vision import pitch_model
 
+    # no pitch model unless a test installs one, so uploads wait instead of starting the analysis
+    monkeypatch.setattr(pitch_model, "default_pitch_weights", lambda: None)
     db.reset()
     with TestClient(app_mod.app) as c:
         yield c
@@ -56,7 +59,7 @@ def test_upload_needs_calibration(client, tmp_path, monkeypatch):
     r = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}, data={"team0": "Reds"})
     assert r.status_code == 201
     mid = r.json()["id"]
-    assert r.json()["teams"][0] == "Reds"
+    assert r.json()["teams"][0] == "Reds" and r.json()["status"] == "uploaded"
     assert client.get(f"/api/matches/{mid}/frame.jpg").headers["content-type"] == "image/jpeg"
     assert client.post(f"/api/matches/{mid}/process").status_code == 400
 
@@ -112,10 +115,12 @@ def test_upload_runs_with_the_pitch_model_and_no_clicks(client, tmp_path, monkey
     monkeypatch.setattr(pitch_model, "PitchModel", lambda weights: FakePitchModel())
     sim = synthetic.simulate(seconds=12, seed=4)
     video = synthetic.render(sim, tmp_path / "clip.mp4")
-    mid = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}).json()["id"]
+    up = client.post("/api/matches", files={"video": ("clip.mp4", video.read_bytes(), "video/mp4")}).json()
+    mid = up["id"]
+    assert up["status"] == "queued"  # analysis starts on upload, nothing to click
     assert client.get("/api/landmarks").json()["auto_pitch"] is True
     assert client.get("/api/health").json()["auto_pitch"] is True
-    assert client.post(f"/api/matches/{mid}/process").status_code == 202
+    assert client.post(f"/api/matches/{mid}/process").status_code == 409
     m = wait(client, mid, timeout=300)
     assert m["status"] == "done", m["error"]
     cal = json.loads(next(tmp_path.rglob("calibration.json")).read_text())

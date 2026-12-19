@@ -205,7 +205,9 @@ async def upload(
     team1: str = Form("Dark shirts"),
     half_time_s: float | None = Form(None),
     max_frames: int | None = Form(None),
+    start: bool = Form(True),
 ):
+    """Save the video and, when the pitch model is installed, queue the analysis straight away."""
     name = _safe_name(video.filename or "video.mp4")
     if Path(name).suffix.lower() not in VIDEO_TYPES:
         raise HTTPException(400, f"expected a video file ({', '.join(sorted(VIDEO_TYPES))})")
@@ -232,6 +234,12 @@ async def upload(
                 _delete(match_id)
                 raise HTTPException(413, f"video is larger than {MAX_UPLOAD_MB} MB")
             f.write(chunk)
+    if start:
+        from ..vision.pitch_model import default_pitch_weights
+
+        # queued only once the whole file is on disk, so the worker never reads half a video
+        if default_pitch_weights() is not None:
+            db.update(match_id, status="queued", stage="queued", progress=0.0)
     return _get(match_id).public()
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Icon } from "./Icons";
 import type { MatchRow } from "./types";
@@ -183,62 +183,76 @@ export const Matches = ({ rows, setRows, error, query }: {
   );
 };
 
-/** Upload a match video. */
+/** Upload a match video: drop it on the pitch and the analysis starts by itself. */
 export const Upload = () => {
-  const auto = useAuto();
-  const [busy, setBusy] = useState(false);
+  const [auto, setAuto] = useState<boolean | null>(null);
+  useEffect(() => { api.health().then((h) => setAuto(Boolean(h.auto_pitch))).catch(() => setAuto(null)); }, []);
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [sent, setSent] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const upload = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const m = await api.upload(new FormData(e.currentTarget));
-      window.location.hash = `#/match/${m.id}/calibrate`;
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
+
+  const send = (f: File) => {
+    if (!f.type.startsWith("video/") && !/\.(mp4|mov|mkv|avi|webm|m4v)$/i.test(f.name)) {
+      setError(`${f.name} is not a video. Choose an MP4, MOV, MKV, AVI or WebM file.`);
+      return;
     }
+    setError(null);
+    setFile(f);
+    setSent(0);
+    api.uploadVideo(f, setSent)
+      .then((m) => { window.location.hash = m.status === "uploaded" ? `#/match/${m.id}/calibrate` : `#/match/${m.id}`; })
+      .catch((e: Error) => { setError(e.message); setFile(null); });
   };
+  const busy = file !== null;
+  const mb = (n: number) => `${(n / 1048576).toFixed(n < 104857600 ? 1 : 0)} MB`;
+
   return (
     <div>
       <div className="view-head">
         <div>
           <p className="crumbs"><a href="#/">Overview</a> / <a href="#/matches">Match Analysis</a> / New match</p>
           <h1>Analyze a new match</h1>
-          <p className="lede">A wide, fixed or broadcast camera works best. {auto ? "The pitch is mapped automatically after the upload." : "After the upload you click a few pitch markings so positions are measured in metres."}</p>
         </div>
       </div>
-      <div className="grid2">
-        <form className="card stack" onSubmit={upload}>
-          <div className="card-head"><h2>Match video</h2><span>mp4, mov, mkv, webm</span></div>
-          <input type="file" name="video" accept="video/*" required />
-          <div className="row"><label className="field">Title<input type="text" name="title" placeholder="e.g. U19 league, round 12" /></label></div>
-          <div className="row">
-            <label className="field">Team in light shirts<input type="text" name="team0" defaultValue="Light shirts" /></label>
-            <label className="field">Team in dark shirts<input type="text" name="team1" defaultValue="Dark shirts" /></label>
-          </div>
-          <div className="row">
-            <label className="field">Second half starts at (s)<input type="number" name="half_time_s" min={0} step="any" placeholder="middle of clip" /></label>
-            <label className="field">Only the first N frames<input type="number" name="max_frames" min={1} placeholder="all" /></label>
-          </div>
-          <p className="muted" style={{ margin: 0 }}>Teams are told apart by shirt colour: the lighter kit is the first team. Referees stay out of both teams, and goalkeepers join the team whose goal they guard.</p>
-          <div><button className="btn primary big" disabled={busy}>{busy ? "Uploading…" : "Upload and continue"}</button></div>
-          {error && <p className="error">{error}</p>}
-        </form>
-        <div className="stack">
-          <div className="card">
-            <div className="card-head"><h2>What happens next</h2></div>
-            <ol className="roadmap">
-              <li>Pitch mapping: {auto ? "found automatically, once a second" : "click four or more pitch markings"}</li>
-              <li>Detection and tracking of players, goalkeepers, referees and the ball</li>
-              <li>Team split by shirt colour</li>
-              <li>Match measures, events and a PDF report</li>
-            </ol>
-          </div>
+      <div
+        className={`dropzone${over ? " over" : ""}${busy ? " busy" : ""}`}
+        onDragOver={(e) => { e.preventDefault(); if (!busy) setOver(true); }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f && !busy) send(f); }}
+      >
+        <svg className="dz-pitch" viewBox="0 0 105 68" preserveAspectRatio="none" aria-hidden="true">
+          <rect className="dz-fill" x="0" y="0" height="68" width={busy ? 105 * sent : 0} />
+          <g className="dz-lines">
+            <rect x="0.5" y="0.5" width="104" height="67" />
+            <line x1="52.5" y1="0.5" x2="52.5" y2="67.5" />
+            <rect x="0.5" y="13.84" width="16.5" height="40.32" />
+            <rect x="88" y="13.84" width="16.5" height="40.32" />
+            <rect x="0.5" y="24.84" width="5.5" height="18.32" />
+            <rect x="99" y="24.84" width="5.5" height="18.32" />
+          </g>
+        </svg>
+        <svg className="dz-circle" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.15" /></svg>
+        <div className="dz-text">
+          {busy ? (
+            <>
+              <b className="dz-pct">{Math.round(sent * 100)}%</b>
+              <span>{sent < 1 ? `Uploading ${file.name}` : "Starting the analysis"}</span>
+              <small>{sent < 1 ? `${mb(file.size * sent)} of ${mb(file.size)}. Keep this tab open until it reaches 100%.` : "Opening the match page"}</small>
+            </>
+          ) : (
+            <>
+              <b>Drop a match video on the pitch</b>
+              <button className="btn primary big" onClick={() => input.current?.click()}><Icon.plus />Choose a video</button>
+              <small>MP4, MOV, MKV or WebM. {auto === false ? "You'll mark a few pitch lines first, then it runs." : "The analysis starts as soon as it's uploaded: pitch, players, teams, ball and every measure."}</small>
+            </>
+          )}
         </div>
+        <input ref={input} type="file" accept="video/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) send(f); e.target.value = ""; }} />
       </div>
+      {error && <p className="error">{error}</p>}
+      <p className="muted dz-note">Teams are told apart by shirt colour and start as Light shirts and Dark shirts. Rename the match and the teams on its page.</p>
     </div>
   );
 };

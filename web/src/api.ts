@@ -16,6 +16,25 @@ export const api = {
   list: () => fetch(BASE + "/api/matches").then(json<MatchRow[]>),
   get: (id: number) => fetch(`${BASE}/api/matches/${id}`).then(json<MatchRow>),
   upload: (form: FormData) => fetch(BASE + "/api/matches", { method: "POST", body: form }).then(json<MatchRow>),
+  /** Upload with progress (0 to 1); the server starts the analysis when the file is in. */
+  uploadVideo: (file: File, onProgress: (f: number) => void) =>
+    new Promise<MatchRow>((resolve, reject) => {
+      const form = new FormData();
+      form.append("video", file);
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", BASE + "/api/matches");
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+      xhr.onload = () => {
+        let body: { detail?: unknown } & Partial<MatchRow> = {};
+        try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+        if (xhr.status >= 200 && xhr.status < 300) { onProgress(1); resolve(body as MatchRow); }
+        else reject(new Error(typeof body.detail === "string" ? body.detail : `Upload failed (${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error("The upload stopped: check your connection and try again."));
+      xhr.send(form);
+    }),
+  rename: (id: number, body: { title?: string; team0?: string; team1?: string }) =>
+    fetch(`${BASE}/api/matches/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(json<MatchRow>),
   remove: (id: number) => fetch(`${BASE}/api/matches/${id}`, { method: "DELETE" }),
   process: (id: number) => fetch(`${BASE}/api/matches/${id}/process`, { method: "POST" }).then(json<MatchRow>),
   analysis: (id: number) => fetch(`${BASE}/api/matches/${id}/analysis`).then(json<Analysis>),

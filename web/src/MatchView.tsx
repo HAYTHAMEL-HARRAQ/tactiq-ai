@@ -43,9 +43,9 @@ export const MatchView = ({ id }: { id: number }) => {
 
   if (error) return <p className="error">{error}</p>;
   if (!row) return <p className="muted">Loading…</p>;
-  if (row.status !== "done" || !data) return <Waiting row={row} />;
+  if (row.status !== "done" || !data) return <Waiting row={row} onRow={setRow} />;
 
-  const names: [string, string] = [data.teams["0"].name, data.teams["1"].name];
+  const names: [string, string] = [row.teams[0] || data.teams["0"].name, row.teams[1] || data.teams["1"].name];
   const tabs = TABS.filter((t) => t !== "Video" || row.kind === "video");
   const live = data.live && data.live.frames.length > 0 ? data.live : null;
   const score = data.match.actions?.score;
@@ -55,9 +55,10 @@ export const MatchView = ({ id }: { id: number }) => {
       <div className="view-head" style={{ marginBottom: 16 }}>
         <div>
           <p className="crumbs"><a href="#/">Overview</a> / <a href="#/matches">Match Analysis</a> / {row.title}</p>
-          <h1>Match center</h1>
+          <h1>{row.title}</h1>
         </div>
         <div className="row">
+          <Names row={row} onRow={setRow} analysed />
           <a className="btn" href={api.file(id, "report.pdf")}><Icon.report />PDF report</a>
           {row.kind === "video" && <a className="btn" href={api.file(id, "match-view.mp4")} download>Download video</a>}
         </div>
@@ -106,31 +107,90 @@ export const MatchView = ({ id }: { id: number }) => {
   );
 };
 
-const Waiting = ({ row }: { row: MatchRow }) => (
-  <div className="stack">
-  <div className="card stack">
-    <h2>{row.title}</h2>
-    {row.status === "failed" ? (
-      <>
-        <p className="error">The analysis stopped: {row.error}</p>
-        <div className="row">
-          {row.kind === "video" && <a className="btn" href={`#/match/${row.id}/calibrate`}>Check the calibration</a>}
-          <button className="btn" onClick={() => api.process(row.id).then(() => window.location.reload())}>Try again</button>
+const STEPS: { label: string; stages: string[] }[] = [
+  { label: "Uploaded", stages: ["queued"] },
+  { label: "Finding the pitch", stages: ["preparing", "finding the pitch"] },
+  { label: "Tracking players and the ball", stages: ["tracking"] },
+  { label: "Building the match video", stages: ["encoding video"] },
+  { label: "Measures and report", stages: ["analysis", "report", "done"] },
+];
+
+/** Rename the match and the two teams; the analysis keeps running meanwhile. */
+const Names = ({ row, onRow, analysed }: { row: MatchRow; onRow: (r: MatchRow) => void; analysed?: boolean }) => {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(row.title);
+  const [t0, setT0] = useState(row.teams[0]);
+  const [t1, setT1] = useState(row.teams[1]);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    api.rename(row.id, { title: title.trim() || row.title, team0: t0.trim() || "Light shirts", team1: t1.trim() || "Dark shirts" })
+      .then((r) => { onRow(r); setSaved(true); setOpen(false); })
+      .catch((err: Error) => setError(err.message));
+  };
+  if (!open) return <button className="btn" onClick={() => { setOpen(true); setSaved(false); }}>Rename match and teams</button>;
+  return (
+    <form className="names-pop card stack" onSubmit={save}>
+      <label className="field">Match<input type="text" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} autoFocus /></label>
+      <div className="row">
+        <label className="field">Team in light shirts<input type="text" value={t0} onChange={(e) => setT0(e.target.value)} maxLength={80} /></label>
+        <label className="field">Team in dark shirts<input type="text" value={t1} onChange={(e) => setT1(e.target.value)} maxLength={80} /></label>
+      </div>
+      {analysed && <p className="muted" style={{ margin: 0 }}>The page uses the new names at once; the PDF and the written report take them the next time the match is analysed.</p>}
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        <button className="btn primary">Save names</button>
+        <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+        {saved && <span className="muted">Saved</span>}
+      </div>
+    </form>
+  );
+};
+
+const Waiting = ({ row, onRow }: { row: MatchRow; onRow: (r: MatchRow) => void }) => {
+  const at = Math.max(0, STEPS.findIndex((s) => s.stages.includes(row.stage ?? "queued")));
+  const running = row.status === "queued" || row.status === "processing";
+  return (
+    <div className="stack">
+      <div className="view-head">
+        <div>
+          <p className="crumbs"><a href="#/">Overview</a> / <a href="#/matches">Match Analysis</a> / {row.title}</p>
+          <h1>{row.title}</h1>
+          <p className="lede">{row.teams[0]} v {row.teams[1]}</p>
         </div>
-      </>
-    ) : row.status === "uploaded" ? (
-      <p>This video is not analysed yet. <a href={`#/match/${row.id}/calibrate`}>Calibrate and start it</a>.</p>
-    ) : (
-      <>
-        <p>{row.status === "queued" ? "Waiting for the worker…" : `${row.stage ?? "Working"}…`}</p>
-        <div className="progress" style={{ width: "100%" }}><div style={{ width: `${row.progress * 100}%` }} /></div>
-        <p className="muted">Tracking runs at a few frames a second on a CPU; a GPU is much faster. You can leave this page.</p>
-      </>
-    )}
-  </div>
-  {row.kind === "video" && (row.status === "failed" || row.status === "uploaded") && <DetectPreview id={row.id} />}
-  </div>
-);
+        <Names row={row} onRow={onRow} />
+      </div>
+      <div className="card stack">
+        {row.status === "failed" ? (
+          <>
+            <p className="error">The analysis stopped: {row.error}</p>
+            <div className="row">
+              {row.kind === "video" && <a className="btn" href={`#/match/${row.id}/calibrate`}>Check the pitch mapping</a>}
+              <button className="btn primary" onClick={() => api.process(row.id).then(() => window.location.reload())}>Analyse again</button>
+            </div>
+          </>
+        ) : row.status === "uploaded" ? (
+          <p>This video is waiting for its pitch mapping. <a href={`#/match/${row.id}/calibrate`}>Mark the pitch and start the analysis</a>.</p>
+        ) : (
+          <>
+            <ol className="steps" aria-label="Analysis progress">
+              {STEPS.map((s, i) => (
+                <li key={s.label} className={i < at || (i === 0 && row.status === "processing") ? "done" : i === at && running ? "now" : ""}>
+                  <span>{s.label}</span>
+                  {i === at && row.status === "processing" && i > 0 && <small>{Math.round(row.progress * 100)}%</small>}
+                </li>
+              ))}
+            </ol>
+            <div className="progress" style={{ width: "100%" }}><div style={{ width: `${((at + (row.status === "processing" ? row.progress : 0)) / STEPS.length) * 100}%` }} /></div>
+            <p className="muted" style={{ margin: 0 }}>{row.status === "queued" ? "Waiting for the previous match to finish." : "You can leave this page; the analysis keeps running and the match opens here when it's done."}</p>
+          </>
+        )}
+      </div>
+      {row.kind === "video" && (row.status === "failed" || row.status === "uploaded") && <DetectPreview id={row.id} />}
+    </div>
+  );
+};
 
 type P = { d: Analysis; names: [string, string] };
 
