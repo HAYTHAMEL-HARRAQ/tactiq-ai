@@ -179,6 +179,16 @@ class TeamClassifier:
         clusters = self.model.predict(np.asarray(colours, float) * self.WEIGHT)
         return np.array([self.team_of_cluster.get(int(c), 2) for c in clusters])
 
+    def kit_gap(self, colours: np.ndarray) -> float:
+        """How far a track's shirt sits from both team kits: for each crop, the distance to the
+        nearer kit (weighted Lab), then the median over the track. A referee wears a colour apart
+        from both teams, so his gap stays large over his whole track, even when one kit is close
+        to his (black against navy), where a single frame or the track's mean colour would not tell."""
+        team_c = sorted(self.team_of_cluster, key=lambda c: self.team_of_cluster[c])
+        cent = self.model.cluster_centers_[team_c]
+        x = np.asarray(colours, float).reshape(-1, 3) * self.WEIGHT
+        return float(np.median(np.sqrt(((x[:, None, :] - cent[None]) ** 2).sum(-1)).min(1)))
+
     def nearest_team(self, colours: np.ndarray) -> np.ndarray:
         """0 or 1 for each colour: the nearer of the two team kits, never "unassigned"."""
         if self.model is None:
