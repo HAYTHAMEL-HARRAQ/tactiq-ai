@@ -135,6 +135,22 @@ def claim_next() -> int | None:
         return m.id
 
 
+def status_of(match_id: int) -> str | None:
+    with session() as s:
+        m = s.get(Match, match_id)
+        return m.status if m is not None else None
+
+
+def fail_interrupted(reason: str) -> int:
+    """Mark matches left `processing` by a worker that died (a restart) as failed. Run once
+    when the only worker starts."""
+    with session() as s, s.begin():
+        rows = s.scalars(select(Match).where(Match.status == "processing")).all()
+        for m in rows:
+            m.status, m.stage, m.error = "failed", "stopped", reason
+        return len(rows)
+
+
 def update(match_id: int, **fields) -> None:
     with session() as s, s.begin():
         m = s.get(Match, match_id)

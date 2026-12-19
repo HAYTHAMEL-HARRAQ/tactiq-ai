@@ -151,6 +151,8 @@ def process(match_id: int) -> None:
         t = time.monotonic()
         if frac in (0.0, 1.0) or t - last[0] > 1.0:  # at most one write a second
             last[0] = t
+            if db.status_of(match_id) != "processing":  # stopped from the dashboard
+                raise Stopped()
             db.update(match_id, stage=stage, progress=float(frac))
 
     run = folder / "run"
@@ -189,6 +191,8 @@ def process(match_id: int) -> None:
         )
         summary = {**summary_of(result), "processing_s": round(time.monotonic() - started, 1)}
         db.update(match_id, status="done", stage="done", progress=1.0, summary=summary, error=None)
+    except Stopped:
+        log.info("match %s stopped", match_id)
     except Exception as e:  # the match is marked failed; the worker carries on
         log.error("match %s failed: %s", match_id, traceback.format_exc())
         db.update(match_id, status="failed", error=f"{type(e).__name__}: {e}"[:2000])
@@ -228,9 +232,16 @@ def run_once() -> bool:
     return True
 
 
+class Stopped(Exception):
+    """The match was stopped while it ran."""
+
+
 def run_forever(poll: float = 2.0, stop: threading.Event | None = None) -> None:
     stop = stop or threading.Event()
     log.info("worker started on %s", db.database_url().split("@")[-1])
+    n = db.fail_interrupted("stopped: the server restarted while it ran; press Analyse again")
+    if n:
+        log.info("%s interrupted match(es) marked as stopped", n)
     while not stop.is_set():
         try:
             busy = run_once()

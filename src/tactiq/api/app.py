@@ -444,6 +444,16 @@ def process(match_id: int):
     return _get(match_id).public()
 
 
+@app.post("/api/matches/{match_id}/stop")
+def stop(match_id: int):
+    """Stop a queued or running analysis; the worker stops at its next progress step."""
+    m = _get(match_id)
+    if m.status not in ("queued", "processing"):
+        raise HTTPException(409, f"not running ({m.status})")
+    db.update(match_id, status="failed", stage="stopped", error="stopped by you; press Analyse again to run it")
+    return _get(match_id).public()
+
+
 @app.get("/api/matches/{match_id}/analysis")
 def analysis(match_id: int):
     path = _run_folder(_get(match_id)) / "match.json"

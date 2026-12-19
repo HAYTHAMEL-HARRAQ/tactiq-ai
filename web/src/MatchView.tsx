@@ -183,7 +183,10 @@ const Waiting = ({ row, onRow }: { row: MatchRow; onRow: (r: MatchRow) => void }
               ))}
             </ol>
             <div className="progress" style={{ width: "100%" }}><div style={{ width: `${((at + (row.status === "processing" ? row.progress : 0)) / STEPS.length) * 100}%` }} /></div>
-            <p className="muted" style={{ margin: 0 }}>{row.status === "queued" ? "Waiting for the previous match to finish." : "You can leave this page; the analysis keeps running and the match opens here when it's done."}</p>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <p className="muted" style={{ margin: 0 }}>{row.status === "queued" ? "Waiting for the previous match to finish." : "You can leave this page; the analysis keeps running and the match opens here when it's done."}</p>
+              {running && <button className="btn small" onClick={() => api.stop(row.id).then(onRow)}>Stop</button>}
+            </div>
           </>
         )}
       </div>
