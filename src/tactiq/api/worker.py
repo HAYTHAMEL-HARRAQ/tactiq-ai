@@ -146,9 +146,14 @@ def process(match_id: int) -> None:
 
     last = [0.0]
     started = time.monotonic()
+    stage_s: dict[str, float] = {}
+    current = ["starting", started]
 
     def progress(stage: str, frac: float) -> None:
         t = time.monotonic()
+        if stage != current[0]:  # time spent in each stage, kept in the summary
+            stage_s[current[0]] = round(stage_s.get(current[0], 0.0) + t - current[1], 1)
+            current[0], current[1] = stage, t
         if frac in (0.0, 1.0) or t - last[0] > 1.0:  # at most one write a second
             last[0] = t
             if db.status_of(match_id) != "processing":  # stopped from the dashboard
@@ -189,7 +194,8 @@ def process(match_id: int) -> None:
             **_score_args(score),
             progress=progress,
         )
-        summary = {**summary_of(result), "processing_s": round(time.monotonic() - started, 1)}
+        stage_s[current[0]] = round(stage_s.get(current[0], 0.0) + time.monotonic() - current[1], 1)
+        summary = {**summary_of(result), "processing_s": round(time.monotonic() - started, 1), "stage_s": stage_s}
         db.update(match_id, status="done", stage="done", progress=1.0, summary=summary, error=None)
     except Stopped:
         log.info("match %s stopped", match_id)
@@ -213,8 +219,8 @@ def auto_pitch(source, weights: str, max_frames: int | None, progress) -> dict:
 
     progress("finding the pitch", 0.0)
     every = _env_float("TACTIQ_PITCH_EVERY_S") or every_s_for(weights)
-    if not _env_float("TACTIQ_PITCH_EVERY_S") and _seconds(source, max_frames) <= 180:
-        every = min(every, 1.0)  # short clips: follow the camera every second, accuracy over speed
+    if not _env_float("TACTIQ_PITCH_EVERY_S") and os.environ.get("TACTIQ_FLOW", "1") == "0" and _seconds(source, max_frames) <= 180:
+        every = min(every, 1.0)  # without optical flow, short clips read the pitch every second
     model = PitchModel(weights)
     cal = auto_calibration(
         source, model, every_s=every, max_frames=max_frames, progress=lambda f: progress("finding the pitch", f)

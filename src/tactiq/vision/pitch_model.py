@@ -113,8 +113,12 @@ def default_pitch_weights() -> str | None:
 
 
 def every_s_for(weights: str) -> float:
-    """How often to read a frame: the SoccerNet models are slow on a CPU, so every 2 s."""
-    return 2.0 if Path(weights).is_dir() else 1.0
+    """How often to read a frame: the SoccerNet models are slow on a CPU (about 7 s a frame), so
+    every 2 s whenever they may run, alone or as the YOLO model's fallback; optical flow follows
+    the camera in between. A YOLO model alone is fast: every second."""
+    if Path(weights).is_dir() or _usable(NBJW_DIR):
+        return 2.0
+    return 1.0
 
 
 def PitchModel(weights: str, fallback: str | None = NBJW_DIR, **kw):  # noqa: N802 - kept as the name callers and tests use

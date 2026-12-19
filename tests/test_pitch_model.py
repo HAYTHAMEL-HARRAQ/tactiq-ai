@@ -104,7 +104,7 @@ def test_default_weights_follow_the_environment(tmp_path, monkeypatch):
     assert pitch_model.default_pitch_weights() == "models/pitch.pt"
     (tmp_path / "models" / "pitch.pt").unlink()
     assert pitch_model.default_pitch_weights() == "models/nbjw"
-    assert pitch_model.every_s_for("models/nbjw") == 2.0 and pitch_model.every_s_for("models/pitch.pt") == 1.0
+    assert pitch_model.every_s_for("models/nbjw") == 2.0
 
 
 def test_soccernet_camera_gives_matching_points():
