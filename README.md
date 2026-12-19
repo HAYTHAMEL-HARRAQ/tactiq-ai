@@ -352,3 +352,37 @@ the web platform. Built with Ultralytics YOLO, ByteTrack (Roboflow `trackers`), 
 OpenCV, ONNX Runtime, FastAPI, SQLAlchemy, React and ReportLab.
 
 MIT licence.
+
+
+## FBref data collection
+
+TACTIQ AI includes an optional FBref season-data collector for authorized use.
+It retrieves player and team season tables and can also save the competition
+schedule. The collector keeps raw exports separate from normalized exports.
+
+Install the optional dependencies:
+
+    pip install -e ".[fbref]"
+
+Collect Premier League player and team season statistics for 2025/26:
+
+    python -m tactiq.data_collection --league "ENG-Premier League" --season "2025-26"
+
+Collect several supported competitions and include the match schedule:
+
+    python -m tactiq.data_collection --league "ENG-Premier League" --league "ESP-La Liga" --season "2025-26" --include-schedule
+
+Supported competition identifiers are available from SoccerData's FBref
+adapter. The initial defaults are the Premier League, La Liga, Bundesliga,
+Serie A and Ligue 1. Supported season-stat categories are standard, shooting,
+keeper, playing_time and misc.
+
+Exports are written under data/fbref/raw/ and data/fbref/processed/;
+SoccerData's request cache is stored under data/cache/fbref/. The repository
+ignores data/, so collected data and cache files are not committed.
+
+**Access and usage:** run this collector only where your written authorization
+and the applicable FBref/Sports Reference terms permit automated collection
+and the intended downstream use. Respect any rate limits and access conditions
+in your authorization. Do not commit credentials, session cookies or private
+access tokens.
