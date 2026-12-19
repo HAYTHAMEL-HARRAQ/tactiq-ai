@@ -186,3 +186,55 @@ export type Live = {
   /** [frame, team, convex hull area of the outfield players in m²], twice a second */
   hull?: [number, number, number][];
 };
+
+// ---------------------------------------------------------------- player and team stats
+export type Credit = { source: string; name: string; url: string; terms: string };
+
+export type StatRow = {
+  source: string;
+  competition: string;
+  season: string;
+  team: string;
+  name: string;
+  position?: string;
+  country?: string;
+  stats: Record<string, number>;
+  extra?: Record<string, Record<string, number>>;
+};
+
+export type StatSummary = {
+  id: string;
+  name: string;
+  seasons: number;
+  sources: string[];
+  competitions: string[];
+  teams?: string[];
+  position?: string;
+  country?: string;
+  matches?: number;
+  minutes?: number;
+  goals?: number;
+  assists?: number;
+  wins?: number;
+  draws?: number;
+  losses?: number;
+  goals_for?: number;
+  goals_against?: number;
+};
+
+export type PlayerProfile = StatSummary & { rows: StatRow[]; credits: Credit[] };
+
+export type SquadRow = {
+  id: string; name: string; position: string; source: string; competition: string; season: string;
+  matches: number | null; minutes: number | null; goals: number | null; assists: number | null; xg: number | null;
+};
+
+export type TeamProfile = StatSummary & { rows: StatRow[]; squad: SquadRow[]; credits: Credit[] };
+
+export type StatsSources = {
+  sources: Credit[];
+  competitions: { competition: string; season: string; source: string; players: number; teams: number }[];
+  imports: { file: string; entity?: string; rows?: number; error?: string }[];
+  players: number;
+  teams: number;
+};

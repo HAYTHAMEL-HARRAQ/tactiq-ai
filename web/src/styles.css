@@ -373,3 +373,16 @@ video { width: 100%; border-radius: 6px; background: #000; display: block; }
   main.app { animation: none; }
   .tabs button::after, .live-stage > div:first-child, .match-card { transition: none; }
 }
+
+/* ---------------------------------------------------------------- players and teams */
+.search.wide { max-width: none; margin-bottom: var(--s4); }
+.credit { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin-top: var(--s3); }
+pre.code { margin: var(--s3) 0; padding: var(--s3) var(--s4); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: var(--r); font: 0.78rem/1.6 var(--f-mono, ui-monospace, monospace); white-space: pre-wrap; word-break: break-word; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+button.link:hover { text-decoration: underline; }
+.extra { display: grid; gap: var(--s3); padding: var(--s2) 0; }
+.extra b { font-size: var(--t-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.extra dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 2px var(--s4); margin: var(--s2) 0 0; }
+.extra dl div { display: flex; justify-content: space-between; gap: var(--s2); border-bottom: 1px solid var(--line); padding: 2px 0; font-size: var(--t-xs); }
+.extra dt { color: var(--muted); }
+.extra dd { margin: 0; font-variant-numeric: tabular-nums; }

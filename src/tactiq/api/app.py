@@ -86,6 +86,59 @@ def _run_folder(m: db.Match) -> Path:
     return m.folder() / "run"
 
 
+# --------------------------------------------------------------------------- player and team stats
+# Season stats from files only: StatsBomb open data shipped with the package, plus FBref tables
+# that you collect yourself and import here. The server never contacts FBref.
+
+STATS_IMPORT_MB = 100
+
+
+def _stats():
+    from ..stats.store import get_store
+
+    return get_store(db.data_dir() / "imports")
+
+
+@app.get("/api/stats/sources")
+def stats_sources():
+    return _stats().sources()
+
+
+@app.get("/api/stats/search")
+def stats_search(q: str = "", kind: str = "players", limit: int = 20):
+    if kind not in ("players", "teams"):
+        raise HTTPException(400, "kind is players or teams")
+    return _stats().search(q, kind, max(1, min(limit, 100)))
+
+
+@app.get("/api/stats/players/{pid}")
+def stats_player(pid: str):
+    p = _stats().player(pid)
+    if p is None:
+        raise HTTPException(404, "no player with that name")
+    return p
+
+
+@app.get("/api/stats/teams/{tid}")
+def stats_team(tid: str):
+    t = _stats().team(tid)
+    if t is None:
+        raise HTTPException(404, "no team with that name")
+    return t
+
+
+@app.post("/api/stats/import")
+async def stats_import(files: list[UploadFile] = File(...)):
+    got, total = [], 0
+    for f in files:
+        data = await f.read()
+        total += len(data)
+        if total > STATS_IMPORT_MB * 1024 * 1024:
+            raise HTTPException(413, f"imports are limited to {STATS_IMPORT_MB} MB at a time")
+        got.append((f.filename or "file.csv", data))
+    return _stats().import_files(got)
+
+
 # --------------------------------------------------------------------------- matches
 
 

@@ -5,6 +5,7 @@ import { Dashboard, Matches, Roadmap, Upload } from "./Dashboard";
 import { Icon } from "./Icons";
 import { MatchView } from "./MatchView";
 import { ServerStatus } from "./ServerStatus";
+import { PlayerPage, StatsSearch, TeamPage } from "./Stats";
 import type { MatchRow } from "./types";
 
 const useHash = () => {
@@ -37,8 +38,8 @@ const useMatches = () => {
 const NAV = [
   { href: "#/", label: "Overview", icon: Icon.overview, on: (h: string) => h === "#/" || h === "#" },
   { href: "#/matches", label: "Match Analysis", icon: Icon.match, on: (h: string) => /^#\/(matches|match\/|upload)/.test(h) },
-  { href: "#/players", label: "Players", icon: Icon.players, on: (h: string) => h.startsWith("#/players"), soon: true },
-  { href: "#/teams", label: "Teams", icon: Icon.teams, on: (h: string) => h.startsWith("#/teams"), soon: true },
+  { href: "#/players", label: "Players", icon: Icon.players, on: (h: string) => h.startsWith("#/players") },
+  { href: "#/teams", label: "Teams", icon: Icon.teams, on: (h: string) => h.startsWith("#/teams") },
   { href: "#/analytics", label: "Analytics", icon: Icon.analytics, on: (h: string) => h.startsWith("#/analytics"), soon: true },
   { href: "#/projects", label: "Projects", icon: Icon.projects, on: (h: string) => h.startsWith("#/projects"), soon: true },
 ];
@@ -49,7 +50,8 @@ export const App = () => {
   const { rows, setRows, error } = useMatches();
   const calib = hash.match(/^#\/match\/(\d+)\/calibrate/);
   const match = hash.match(/^#\/match\/(\d+)/);
-  const section = hash.match(/^#\/(players|teams|analytics|projects)/)?.[1];
+  const section = hash.match(/^#\/(analytics|projects)/)?.[1];
+  const stat = hash.match(/^#\/(players|teams)(?:\/([^/?]+))?/);
 
   const search = (q: string) => {
     setQuery(q);
@@ -61,6 +63,8 @@ export const App = () => {
   else if (match) page = <MatchView id={Number(match[1])} />;
   else if (hash.startsWith("#/upload")) page = <Upload />;
   else if (hash.startsWith("#/matches")) page = <Matches rows={rows} setRows={setRows} error={error} query={query} />;
+  else if (stat?.[1] === "players") page = stat[2] ? <PlayerPage id={decodeURIComponent(stat[2])} /> : <StatsSearch key="players" kind="players" />;
+  else if (stat?.[1] === "teams") page = stat[2] ? <TeamPage id={decodeURIComponent(stat[2])} /> : <StatsSearch key="teams" kind="teams" />;
   else if (section) page = <Roadmap section={section} rows={rows} />;
   else page = <Dashboard rows={rows} error={error} />;
 

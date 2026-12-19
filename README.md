@@ -381,6 +381,22 @@ Exports are written under data/fbref/raw/ and data/fbref/processed/;
 SoccerData's request cache is stored under data/cache/fbref/. The repository
 ignores data/, so collected data and cache files are not committed.
 
+### Searching players and teams
+
+The Players and Teams pages search the collector's files and show a profile for each
+player or team: matches, minutes, goals, assists, expected goals, shots, cards and every
+other column of every table, season by season, plus a team's squad. The server never
+contacts FBref; it only reads files:
+
+- on your own computer, `tactiq serve` reads `data/fbref/processed/` directly (or the
+  folders in `$TACTIQ_FBREF_DIR`), so a league shows up as soon as you have collected it;
+- on the server, send the files after collecting them:
+
+      python -m tactiq.stats.upload data/fbref/processed --url http://144.91.92.37:8100
+
+  or use Import on the Players page with the CSV files (or a zip of the processed folder).
+  Imported files are kept in the server's data volume under `imports/fbref/`.
+
 **Access and usage:** run this collector only where your written authorization
 and the applicable FBref/Sports Reference terms permit automated collection
 and the intended downstream use. Respect any rate limits and access conditions

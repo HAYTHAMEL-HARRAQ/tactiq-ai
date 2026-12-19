@@ -1,4 +1,4 @@
-import type { Analysis, MatchRow } from "./types";
+import type { Analysis, MatchRow, PlayerProfile, StatsSources, StatSummary, TeamProfile } from "./types";
 
 // Where the API lives. Empty when the dashboard is served by the API itself (the Space, or
 // `tactiq serve`); the Space's address when the dashboard is hosted elsewhere, such as Vercel.
@@ -32,4 +32,11 @@ export const api = {
   frame: (id: number) => `${BASE}/api/matches/${id}/frame.jpg`,
   detect: (id: number, t: number) => `${BASE}/api/matches/${id}/detect.jpg?t=${t}`,
   pitch: (id: number, t: number) => `${BASE}/api/matches/${id}/pitch.jpg?t=${t}`,
+  statsSources: () => fetch(BASE + "/api/stats/sources").then(json<StatsSources>),
+  statsSearch: (q: string, kind: "players" | "teams") =>
+    fetch(`${BASE}/api/stats/search?kind=${kind}&q=${encodeURIComponent(q)}`).then(json<StatSummary[]>),
+  statsPlayer: (id: string) => fetch(`${BASE}/api/stats/players/${encodeURIComponent(id)}`).then(json<PlayerProfile>),
+  statsTeam: (id: string) => fetch(`${BASE}/api/stats/teams/${encodeURIComponent(id)}`).then(json<TeamProfile>),
+  statsImport: (form: FormData) =>
+    fetch(BASE + "/api/stats/import", { method: "POST", body: form }).then(json<{ saved: { file: string; rows: number }[]; errors: string[] }>),
 };
