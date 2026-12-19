@@ -179,7 +179,14 @@ class TeamClassifier:
         clusters = self.model.predict(np.asarray(colours, float) * self.WEIGHT)
         return np.array([self.team_of_cluster.get(int(c), 2) for c in clusters])
 
-
+    def nearest_team(self, colours: np.ndarray) -> np.ndarray:
+        """0 or 1 for each colour: the nearer of the two team kits, never "unassigned"."""
+        if self.model is None:
+            raise RuntimeError("fit the classifier first")
+        x = np.asarray(colours, float).reshape(-1, 3) * self.WEIGHT
+        team_c = sorted(self.team_of_cluster, key=lambda c: self.team_of_cluster[c])
+        cent = self.model.cluster_centers_[team_c]
+        return ((x[:, None, :] - cent[None]) ** 2).sum(-1).argmin(1)
 
     def kit_hex(self) -> dict[int, str]:
         """The mean shirt colour of each team, as #rrggbb, for the dashboard and the report."""

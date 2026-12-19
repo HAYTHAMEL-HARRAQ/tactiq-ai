@@ -62,7 +62,7 @@ class VisionConfig:
     conf: float = 0.1  # ByteTrack uses the low-confidence boxes in its second pass
     track_thresh: float = 0.3  # confidence needed to start a new track (lower ones still extend tracks)
     device: str = "cpu"
-    warmup_frames: int = 30  # frames of shirt colours collected before fitting the team model
+    warmup_frames: int = 10  # frames of shirt colours collected before fitting the team model
     stacked: bool = True  # the exported video gets the 2D pitch under the broadcast (else a small map in the corner)
     min_grass: float = 0.3  # share of grass under a person's feet; 0 keeps everyone (stewards, bench)
     detector: str = "hybrid"  # "hybrid" (stock YOLO11s people + your weights for roles and the ball), "yolo" (weights above), "roboflow" or "blobs" (synthetic)
@@ -145,6 +145,67 @@ def _write_plain(frame, out: Path, fps: float, sink, stacked_sink, stack: bool, 
     return sink, stacked_sink
 
 
+def _render_videos(source, out: Path, fps: float, draws: dict, final: dict, keepers: set, referees: set, votes, last: int,
+                   minimap: bool, stack: bool) -> int:
+    """Write annotated.mp4 (and match-view.mp4 with the 2D pitch under it) from a second read of
+    the clip, with each track in its final team: a goalkeeper in the team whose goal he guards,
+    grey only for a referee or a track never read as either kit. Returns the player boxes drawn and how many were grey."""
+    import supervision as sv
+
+    from .overlay import draw_minimap, pitch_panel
+
+    palette = sv.ColorPalette.from_hex(list(TEAM_COLOURS))
+    ellipse = sv.EllipseAnnotator(color=palette, color_lookup=sv.ColorLookup.CLASS, thickness=2)
+    label = sv.LabelAnnotator(color=palette, color_lookup=sv.ColorLookup.CLASS, text_scale=0.35,
+                              text_padding=3, text_position=sv.Position.BOTTOM_CENTER)
+    triangle = sv.TriangleAnnotator(color=sv.Color.from_hex("#facc15"), base=16, height=14)
+    frames, _, _ = open_source(source)
+    sink = stacked_sink = None
+    boxes = grey = 0
+    try:
+        for n, frame in enumerate(frames, start=1):
+            if n > last:
+                break
+            d = draws.get(n)
+            if d is None or isinstance(d, str):
+                sink, stacked_sink = _write_plain(frame, out, fps, sink, stacked_sink, stack, d or "")
+                continue
+            xyxy, tids, now, feet_m, ball_box, ball_m, trail = d
+            team = np.array([final.get(int(t), 2) for t in tids], dtype=int)
+            # a track the final vote never saw (all its shirts covered) keeps the kit read in the frame
+            no_vote = np.array([final.get(int(t), 2) == 2 and int(t) not in keepers | referees and not votes.get(int(t))
+                                for t in tids], dtype=bool)
+            team[no_vote] = now[no_vote] if len(now) else team[no_vote]
+            boxes += len(tids)
+            grey += int(((team == 2) & ~np.isin(tids, list(keepers | referees))).sum())
+            if sink is None:
+                h, w = frame.shape[:2]
+                if stack:
+                    ph = pitch_panel(w, np.empty((0, 2)), np.empty(0, int)).shape[0]
+                    stacked_sink = sv.VideoSink(str(out / "match-view.mp4"), sv.VideoInfo(width=w, height=h + ph, fps=fps), codec="mp4v")
+                    stacked_sink.__enter__()
+                sink = sv.VideoSink(str(out / "annotated.mp4"), sv.VideoInfo(width=w, height=h, fps=fps), codec="mp4v")
+                sink.__enter__()
+            shown = sv.Detections(xyxy=xyxy.reshape(-1, 4), class_id=team, tracker_id=tids)
+            canvas = ellipse.annotate(frame.copy(), shown)
+            canvas = label.annotate(canvas, shown, labels=[("GK " if int(t) in keepers else "REF " if int(t) in referees else "#") + str(int(t) % 100000) for t in tids])
+            if ball_box is not None:
+                canvas = triangle.annotate(canvas, sv.Detections(xyxy=ball_box.reshape(1, 4), class_id=np.zeros(1, int)))
+            on_pitch = team if len(feet_m) else np.empty(0, int)
+            if stack:
+                panel = pitch_panel(canvas.shape[1], feet_m, on_pitch,
+                                    ids=[int(t) % 100000 for t in tids] if len(feet_m) else [], ball=ball_m, trail=trail)
+                stacked_sink.write_frame(np.vstack([canvas, panel]))
+            elif minimap:
+                canvas = draw_minimap(canvas, feet_m, on_pitch, ball_m)
+            sink.write_frame(canvas)
+    finally:
+        for s in (sink, stacked_sink):
+            if s is not None:
+                s.__exit__(None, None, None)
+    return boxes, grey
+
+
 def write_mot(rows: list[tuple], path: Path) -> None:
     with open(path, "w") as f:
         for frame, tid, x1, y1, x2, y2, conf in rows:
@@ -216,8 +277,11 @@ def track(
     next_split = 0
     recent: dict[int, deque] = defaultdict(lambda: deque(maxlen=max(5, int(round(fps)))))
     splits = 0
+    grey_count = [0, 0]
+    grey_why: Counter = Counter()
     split_on = os.environ.get("TACTIQ_ID_SPLIT", "1") != "0"
     keeper_votes: Counter = Counter()
+    referee_votes: Counter = Counter()
     seen: Counter = Counter()
     rows: list[tuple] = []
     positions: list[tuple] = []
@@ -225,18 +289,7 @@ def track(
     referee_boxes = 0
     trail: deque = deque(maxlen=max(2, int(round(fps))))  # the ball over the last second
 
-    palette = sv.ColorPalette.from_hex(list(TEAM_COLOURS))
-    ellipse = sv.EllipseAnnotator(color=palette, color_lookup=sv.ColorLookup.CLASS, thickness=2)
-    label = sv.LabelAnnotator(
-        color=palette,
-        color_lookup=sv.ColorLookup.CLASS,
-        text_scale=0.35,
-        text_padding=3,
-        text_position=sv.Position.BOTTOM_CENTER,
-    )
-    triangle = sv.TriangleAnnotator(color=sv.Color.from_hex("#facc15"), base=16, height=14)
-    sink = None
-    stacked_sink = None  # match-view.mp4: the broadcast with the 2D pitch stacked under it
+    draws: dict = {}  # per frame: what to draw, or the note for a frame with no tactical view
     started = time.perf_counter()
     n = 0
     for n, frame in enumerate(frames, start=1):
@@ -259,8 +312,7 @@ def track(
                 flow.reset()
             if video:
                 si = pitch.shot_index(n)
-                note = notes.get(shot_list[si].kind if si >= 0 else "other", notes["other"])
-                sink, stacked_sink = _write_plain(frame, out, fps, sink, stacked_sink, minimap and cfg.stacked, note)
+                draws[n] = notes.get(shot_list[si].kind if si >= 0 else "other", notes["other"])
             continue
         boxes = detector(frame)
         if labels is not None:
@@ -269,7 +321,9 @@ def track(
         on = boxes[np.isin(boxes.kind, [detectors.PLAYER, detectors.GOALKEEPER, detectors.REFEREE])]
         if flow is not None:  # follow the pan or zoom since the last frame, people masked out
             flow.step(frame, n, on.xyxy)
-        on = boxes[np.isin(boxes.kind, [detectors.PLAYER, detectors.GOALKEEPER])]
+        # referees are tracked too, so a referee the role model misses in some frames is still
+        # known as one by his track, and drawn grey rather than in a team's colour
+        on = boxes[np.isin(boxes.kind, [detectors.PLAYER, detectors.GOALKEEPER, detectors.REFEREE])]
         people = sv.Detections(xyxy=on.xyxy.reshape(-1, 4), confidence=on.confidence, class_id=on.kind)
         keep = on_pitch(frame, people.xyxy, cfg.min_grass)
         if pitch is not None and len(people):
@@ -345,11 +399,30 @@ def track(
                         continue
                     v[t] += 1
 
-        team_now = np.array([_majority(votes.get(int(t))) for t in people.tracker_id], dtype=int)
+        team_now = np.array([_team_of(votes.get(int(t))) for t in people.tracker_id], dtype=int)
+        if teams.model is not None:
+            # a track with no vote yet (new, or every crop so far covered by someone) still gets the
+            # nearer kit from this frame's shirt, read even if partly covered; only for the picture,
+            # it does not vote
+            for j in np.flatnonzero((team_now == 2) & ~keeper):
+                if votes.get(int(people.tracker_id[j])):
+                    continue  # a real third-colour track (referee or other): stays grey
+                c = colours[j] if colours[j] is not None else torso_colour(frame, people.xyxy[j])
+                if c is not None:
+                    team_now[j] = int(teams.nearest_team(c)[0])
+        for tn, k in zip(team_now, keeper, strict=True):  # grey (no team) share, goalkeepers aside
+            if not k:
+                grey_count[0] += int(tn not in (0, 1))
+                grey_count[1] += 1
+                why = "no_vote" if tn == 2 and teams.model is not None else "other"
+                grey_why[why] += int(tn not in (0, 1))
         for box, tid, conf, k in zip(people.xyxy, people.tracker_id, people.confidence, keeper, strict=True):
             rows.append((n, int(tid), *map(float, box), float(conf)))
             seen[int(tid)] += 1
             keeper_votes[int(tid)] += int(k)
+        if people.class_id is not None:
+            for tid, cid in zip(people.tracker_id, people.class_id, strict=True):
+                referee_votes[int(tid)] += int(cid == detectors.REFEREE)
         feet_m = np.empty((0, 2))
         ball_m = None
         if pitch is not None and len(people):
@@ -388,44 +461,9 @@ def track(
         if pitch is not None:
             trail.append(ball_m)
         if video:
-            stack = minimap and pitch is not None and cfg.stacked
-            if sink is None:
-                h, w = frame.shape[:2]
-                if stack:
-                    from .overlay import pitch_panel
-
-                    ph = pitch_panel(w, np.empty((0, 2)), np.empty(0, int)).shape[0]
-                    stacked_sink = sv.VideoSink(str(out / "match-view.mp4"), sv.VideoInfo(width=w, height=h + ph, fps=fps), codec="mp4v")
-                    stacked_sink.__enter__()
-                info = sv.VideoInfo(width=w, height=h, fps=fps)
-                sink = sv.VideoSink(str(out / "annotated.mp4"), info, codec="mp4v")
-                sink.__enter__()
-            shown = sv.Detections(xyxy=people.xyxy, class_id=team_now, tracker_id=people.tracker_id)
-            canvas = ellipse.annotate(frame.copy(), shown)
-            canvas = label.annotate(canvas, shown, labels=[f"#{t % 100000}" for t in people.tracker_id])
-            if bi is not None:
-                canvas = triangle.annotate(canvas, balls[[bi]])
-            if stack:
-                from .overlay import pitch_panel
-
-                panel = pitch_panel(
-                    canvas.shape[1],
-                    feet_m,
-                    team_now if len(feet_m) else np.empty(0, int),
-                    ids=[int(t) % 100000 for t in people.tracker_id] if len(feet_m) else [],
-                    ball=ball_m,
-                    trail=list(trail),
-                )
-                stacked_sink.write_frame(np.vstack([canvas, panel]))
-            elif minimap and pitch is not None:
-                from .overlay import draw_minimap
-
-                canvas = draw_minimap(canvas, feet_m, team_now if len(feet_m) else np.empty(0, int), ball_m)
-            sink.write_frame(canvas)
-    if sink is not None:
-        sink.__exit__(None, None, None)
-    if stacked_sink is not None:
-        stacked_sink.__exit__(None, None, None)
+            # drawn after the final team vote, so every player shows his final kit, from frame one
+            draws[n] = (people.xyxy.copy(), np.array(people.tracker_id, int), team_now.copy(), feet_m.copy(),
+                        balls.xyxy[bi].copy() if bi is not None else None, ball_m, list(trail))
     elapsed = time.perf_counter() - started
 
     if len(warm) >= 20:
@@ -439,8 +477,48 @@ def track(
     off = sum(sum(v.values()) - max(v.values()) for v in votes.values() if v)
     team_disagreement = round(100 * off / tot, 1) if tot else None
     write_mot(rows, out / "tracks.txt")
-    team_rows = [(tid, _majority(votes.get(tid)), seen[tid]) for tid in sorted(seen)]
+    team_rows = [(tid, _team_of(votes.get(tid)), seen[tid]) for tid in sorted(seen)]
     role = {tid: "goalkeeper" if keeper_votes[tid] > seen[tid] / 2 else "player" for tid in seen}
+    # a referee: the role model calls him one often enough AND his shirt is not one of the kits (the
+    # model also calls yellow-shirted players referees, so its word alone would grey out a team)
+    for tid in seen:
+        v = votes.get(tid) or Counter()
+        top_kit = max(v.get(0, 0), v.get(1, 0))
+        if referee_votes[tid] >= 0.3 * seen[tid] and top_kit < 0.6 * max(sum(v.values()), 1):
+            role[tid] = "referee"
+    team_rows = [(tid, 2 if role[tid] == "referee" else tm, c) for tid, tm, c in team_rows]
+    # a track in neither kit that stands in a penalty area is the goalkeeper the detector didn't
+    # label (keepers wear their own colours): marked so, the analysis gives it the team whose
+    # goal it guards, and it is not shown grey
+    if positions:
+        by_tid: dict = defaultdict(list)
+        for _, tid, x, y in positions:
+            by_tid[tid].append((x, y))
+        for tid, tm, n_seen in team_rows:
+            if tm in (0, 1) or role.get(tid) != "player" or len(by_tid.get(tid, [])) < 5:
+                continue
+            xy = np.array(by_tid[tid])
+            in_box = ((xy[:, 0] < 16.5) | (xy[:, 0] > 105 - 16.5)) & (np.abs(xy[:, 1] - 34) < 20.16)
+            if in_box.mean() > 0.6:
+                role[tid] = "goalkeeper"
+    if video:
+        final = {tid: tm for tid, tm, _ in team_rows}
+        keepers = [t for t, r in role.items() if r == "goalkeeper"]
+        if keepers and positions:
+            import pandas as pd
+
+            from .teams import assign_goalkeepers
+
+            pos = pd.DataFrame(positions, columns=["frame", "track_id", "x", "y"])
+            pos["team"] = pos["track_id"].map(final).fillna(2).astype(int)
+            final.update(assign_goalkeepers(pos, keepers))
+        keeper_set = set(keepers)
+        n_vid, grey_final = _render_videos(source, out, fps, draws, final, keeper_set,
+                                           {t for t, r in role.items() if r == "referee"}, votes, n, minimap and pitch is not None,
+                               minimap and pitch is not None and cfg.stacked)
+        grey_final_pct = round(100 * grey_final / max(n_vid, 1), 1)
+    else:
+        grey_final_pct = None
     with open(out / "teams.csv", "w") as f:
         f.write("track_id,team,frames,role\n")
         f.writelines(f"{t},{tm},{c},{role[t]}\n" for t, tm, c in team_rows)
@@ -465,15 +543,18 @@ def track(
         "tracks_over_1s": len(long_tracks),
         "players_per_team": dict(Counter(_team_name(t) for _, t, _ in long_tracks)),
         "ball_detected_in_frames_pct": round(100 * ball_frames / max(n, 1), 1),
-        "referee_boxes_left_out": referee_boxes,
+        "referee_labelled_boxes": referee_boxes,
         "spare_balls_left_out": spare_balls,
         "team_disagreement_pct": team_disagreement,
         "tracks_split_after_id_swap": splits,
+        "grey_player_frames_pct": round(100 * grey_count[0] / max(grey_count[1], 1), 1),
+        "grey_final_frames_pct": grey_final_pct,
         "ball_track_restarts": picker.switches,
         "still_balls_dropped": picker.dropped_still,
         **(flow.summary() if flow is not None else {}),
         "kit_colours": {str(k): v for k, v in teams.kit_hex().items()},
         "goalkeeper_tracks": sorted(t for t, r in role.items() if r == "goalkeeper"),
+        "referee_tracks": sorted(t for t, r in role.items() if r == "referee"),
         **detectors.summary(detector),
         "config": asdict(cfg),
     }
@@ -539,6 +620,19 @@ def with_goalkeepers(pos, teams):
 
 def _majority(c: Counter | None) -> int:
     return c.most_common(1)[0][0] if c else 2
+
+
+def _team_of(c: Counter | None) -> int:
+    """A track's team from its shirt votes: the bigger of the two kits whenever they hold at least
+    30% of its votes, so a player whose shirt is sometimes read as the third colour (shade, a
+    crowded crop) is not left grey; "unassigned" (2) only for a track that is mostly the third
+    colour (a referee or staff) or has no vote at all."""
+    if not c:
+        return 2
+    n01 = c.get(0, 0) + c.get(1, 0)
+    if n01 >= 0.3 * sum(c.values()):
+        return 0 if c.get(0, 0) >= c.get(1, 0) else 1
+    return 2
 
 
 def _team_name(t: int) -> str:
