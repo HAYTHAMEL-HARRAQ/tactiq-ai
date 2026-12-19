@@ -211,9 +211,13 @@ def auto_pitch(source, weights: str, max_frames: int | None, progress) -> dict:
     every = _env_float("TACTIQ_PITCH_EVERY_S") or every_s_for(weights)
     if not _env_float("TACTIQ_PITCH_EVERY_S") and _seconds(source, max_frames) <= 180:
         every = min(every, 1.0)  # short clips: follow the camera every second, accuracy over speed
-    return auto_calibration(
-        source, PitchModel(weights), every_s=every, max_frames=max_frames, progress=lambda f: progress("finding the pitch", f)
+    model = PitchModel(weights)
+    cal = auto_calibration(
+        source, model, every_s=every, max_frames=max_frames, progress=lambda f: progress("finding the pitch", f)
     )
+    if getattr(model, "used", None):  # which model gave each sampled frame: Haitam's YOLO or the SoccerNet fallback
+        cal.setdefault("fit", {})["models_used"] = dict(model.used)
+    return cal
 
 
 def run_once() -> bool:

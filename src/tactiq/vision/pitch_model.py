@@ -20,11 +20,16 @@ Two models can do it:
   the Docker build downloads its two weight files into `models/nbjw/`. It returns a full camera
   (lens, position, angles); the pitch plane gives the homography. About 6 s a frame on 4 CPU
   cores, so it reads one frame every 2 s by default.
-* `YoloPitch`: a YOLO pose model with our 32 keypoints, trained with the notebook. Kept for
-  when you train your own.
+* `YoloPitch`: a YOLO pose model with our 32 keypoints. `models/pitch.pt` is Haitam's own
+  YOLO11n-pose, trained on Kaggle on 640 x 640 images stretched from 16:9, so frames are
+  stretched the same way before it reads them. Fast (about 0.06 s a frame on a CPU).
 
 The weights come from $TACTIQ_PITCH_WEIGHTS (a .pt/.onnx file, or a folder holding SV_kp and
-SV_lines), else `models/nbjw/`, else `models/pitch.pt` or `models/pitch.onnx`.
+SV_lines), else `models/pitch.pt`, `models/pitch.onnx`, else `models/nbjw/`. When the weights are
+a YOLO file and `models/nbjw/` is there too, `PitchModel` gives a `FallbackPitch`: the YOLO model
+reads every frame first, and a frame whose keypoints don't fit one pitch (too few RANSAC inliers,
+a large reprojection error, or a homography that puts the bottom of the picture off the pitch)
+is read again by the SoccerNet model.
 """
 
 from __future__ import annotations
@@ -38,7 +43,8 @@ import numpy as np
 from .calibration import LENGTH, WIDTH, CameraTrack
 
 PITCH_WEIGHTS_ENV = "TACTIQ_PITCH_WEIGHTS"
-OWN_PITCH_WEIGHTS = ("models/nbjw", "models/pitch.pt", "models/pitch.onnx")
+OWN_PITCH_WEIGHTS = ("models/pitch.pt", "models/pitch.onnx", "models/nbjw")
+NBJW_DIR = "models/nbjw"
 NBJW_FILES = ("SV_kp", "SV_lines")
 
 _CY = WIDTH / 2
@@ -98,8 +104,8 @@ def _usable(w: str) -> bool:
 
 
 def default_pitch_weights() -> str | None:
-    """$TACTIQ_PITCH_WEIGHTS, else models/nbjw (SoccerNet-trained), models/pitch.pt or
-    models/pitch.onnx, whichever is there first; None when there is none."""
+    """$TACTIQ_PITCH_WEIGHTS, else models/pitch.pt (Haitam's YOLO), models/pitch.onnx or
+    models/nbjw (SoccerNet), whichever is there first; None when there is none."""
     env = os.environ.get(PITCH_WEIGHTS_ENV, "").strip()
     if env:
         return env if _usable(env) else None
@@ -111,9 +117,71 @@ def every_s_for(weights: str) -> float:
     return 2.0 if Path(weights).is_dir() else 1.0
 
 
-def PitchModel(weights: str, **kw):  # noqa: N802 - kept as the name callers and tests use
-    """The pitch model for these weights: a folder is the SoccerNet pair, a file a YOLO pose model."""
-    return SoccerNetPitch(weights, **kw) if Path(weights).is_dir() else YoloPitch(weights, **kw)
+def PitchModel(weights: str, fallback: str | None = NBJW_DIR, **kw):  # noqa: N802 - kept as the name callers and tests use
+    """The pitch model for these weights: a folder is the SoccerNet pair, a file a YOLO pose model.
+    A YOLO model gets the SoccerNet pair as its per-frame fallback when that folder is there."""
+    if Path(weights).is_dir():
+        return SoccerNetPitch(weights, **kw)
+    yolo = YoloPitch(weights, **kw)
+    if fallback and Path(fallback).resolve() != Path(weights).resolve() and _usable(fallback) and Path(fallback).is_dir():
+        return FallbackPitch(yolo, lambda: SoccerNetPitch(fallback))
+    return yolo
+
+
+def fit_quality(img: np.ndarray, pitch: np.ndarray, size: tuple[int, int]) -> tuple[int, float, bool]:
+    """RANSAC inliers, their median reprojection error in pixels, and whether the homography could
+    come from a real camera: most points agree with it, it does not mirror the pitch (a camera
+    above a plane never does), and the bottom middle of the picture lands on or near the pitch."""
+    import cv2
+
+    img, pitch = np.asarray(img, float), np.asarray(pitch, float)
+    if len(img) < 4:
+        return 0, np.inf, False
+    h, mask = cv2.findHomography(pitch.astype(np.float32), img.astype(np.float32), cv2.RANSAC, 0.008 * size[0])
+    if h is None or mask is None:
+        return 0, np.inf, False
+    keep = mask.ravel().astype(bool)
+    n = int(keep.sum())
+
+    def to_img(p):
+        q = np.c_[p, np.ones(len(p))] @ h.T
+        return q[:, :2] / q[:, 2:3]
+
+    err = float(np.median(np.linalg.norm(to_img(pitch[keep]) - img[keep], axis=1)))
+    c = pitch[keep].mean(axis=0)
+    a, b, o = to_img(np.array([c + [5, 0], c + [0, 5], c]))
+    (ux, uy), (vx, vy) = a - o, b - o
+    upright = ux * vy - uy * vx > 0  # pitch x right, y down -> picture x right, y down
+    try:
+        bm = np.linalg.inv(h) @ np.array([size[0] / 2, size[1] * 0.95, 1.0])
+        bx, by = bm[:2] / bm[2]
+        on_pitch = bool(-10 <= bx <= LENGTH + 10 and -10 <= by <= WIDTH + 10)
+    except np.linalg.LinAlgError:
+        on_pitch = False
+    return n, err, bool(upright and on_pitch and n >= 0.6 * len(img))
+
+
+class FallbackPitch:
+    """The YOLO model first; the SoccerNet model (loaded on first need) for a frame whose YOLO
+    keypoints don't fit one pitch. `used` counts which model gave each frame's points."""
+
+    def __init__(self, primary, make_fallback: Callable[[], Callable], min_inliers: int = 6, max_err_frac: float = 0.006):
+        self.primary, self._make, self._fallback = primary, make_fallback, None
+        self.min_inliers, self.max_err_frac = min_inliers, max_err_frac
+        self.used = {"yolo": 0, "nbjw": 0, "none": 0}
+
+    def __call__(self, frame: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        hgt, wid = frame.shape[:2]
+        img, pitch, conf = self.primary(frame)
+        n, err, ok = fit_quality(img, pitch, (wid, hgt))
+        if n >= self.min_inliers and err <= self.max_err_frac * wid and ok:
+            self.used["yolo"] += 1
+            return img, pitch, conf
+        if self._fallback is None:
+            self._fallback = self._make()
+        out = self._fallback(frame)
+        self.used["nbjw" if len(out[0]) else "none"] += 1
+        return out
 
 
 class SoccerNetPitch:
@@ -206,21 +274,28 @@ class SoccerNetPitch:
 class YoloPitch:
     """A YOLO pose model with 32 pitch keypoints (Ultralytics, .pt or .onnx)."""
 
-    def __init__(self, weights: str, imgsz: int = 640, conf: float = 0.5, device: str | None = None):
+    def __init__(self, weights: str, imgsz: int = 640, conf: float = 0.5, device: str | None = None,
+                 stretch: bool = True, box_conf: float = 0.05):
         from ultralytics import YOLO
 
         self.model = YOLO(weights, task="pose")
-        self.imgsz, self.conf, self.device = imgsz, conf, device
+        self.imgsz, self.conf, self.device, self.stretch, self.box_conf = imgsz, conf, device, stretch, box_conf
 
     def __call__(self, frame: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Image points (n, 2), their pitch positions in metres (n, 2) and confidences (n,), for
         the keypoints found with at least `conf` on the best pitch detection."""
-        res = self.model.predict(frame, imgsz=self.imgsz, device=self.device, verbose=False)[0]
+        import cv2
+
+        hgt, wid = frame.shape[:2]
+        img = cv2.resize(frame, (self.imgsz, self.imgsz), interpolation=cv2.INTER_AREA) if self.stretch else frame
+        res = self.model.predict(img, imgsz=self.imgsz, conf=self.box_conf, device=self.device, verbose=False)[0]
         kp = getattr(res, "keypoints", None)
         if kp is None or kp.xy is None or len(kp.xy) == 0:
             return np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0)
         best = int(np.argmax(res.boxes.conf.cpu().numpy())) if res.boxes is not None and len(res.boxes) else 0
         xy = kp.xy[best].cpu().numpy()
+        if self.stretch:
+            xy = xy * [wid / self.imgsz, hgt / self.imgsz]
         c = kp.conf[best].cpu().numpy() if kp.conf is not None else np.ones(len(xy))
         return select(xy, c, self.conf)
 

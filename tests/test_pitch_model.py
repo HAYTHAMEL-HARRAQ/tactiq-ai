@@ -97,11 +97,12 @@ def test_default_weights_follow_the_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("TACTIQ_PITCH_WEIGHTS", str(tmp_path / "missing.pt"))
     assert pitch_model.default_pitch_weights() is None
     monkeypatch.delenv("TACTIQ_PITCH_WEIGHTS")
-    # the SoccerNet pair wins once both files are there, and is read every 2 s
+    # Haitam's YOLO model stays first; the SoccerNet pair is used alone only without it
     (tmp_path / "models" / "nbjw").mkdir()
     (tmp_path / "models" / "nbjw" / "SV_kp").write_bytes(b"x")
-    assert pitch_model.default_pitch_weights() == "models/pitch.pt"
     (tmp_path / "models" / "nbjw" / "SV_lines").write_bytes(b"x")
+    assert pitch_model.default_pitch_weights() == "models/pitch.pt"
+    (tmp_path / "models" / "pitch.pt").unlink()
     assert pitch_model.default_pitch_weights() == "models/nbjw"
     assert pitch_model.every_s_for("models/nbjw") == 2.0 and pitch_model.every_s_for("models/pitch.pt") == 1.0
 
@@ -183,3 +184,20 @@ def test_live_log_carries_the_nine_measures(tmp_path):
         assert sum(e["kind"] == "Drive past the line" for e in mine) == team["drives_past_line"]["count"]
         assert sum(bool(e.get("dangerous")) for e in mine if e["kind"] == "Possession") == team["dangerous_possessions"]["count"]
     assert live["hull"] and all(len(h) == 3 for h in live["hull"])
+
+
+def test_fallback_reads_bad_frames_with_the_second_model():
+    """Points that fit one pitch are kept; scattered ones send the frame to the fallback."""
+    good = FakePitchModel(noise=0)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    img, pitch, _ = good(frame)
+    rng = np.random.default_rng(0)
+
+    class Scattered:
+        def __call__(self, f):
+            return rng.uniform(0, 1280, (8, 2)) * [1, 720 / 1280], pitch[:8], np.ones(8)
+
+    fb = pitch_model.FallbackPitch(lambda f: (img, pitch, np.ones(len(img))), lambda: Scattered())
+    assert len(fb(frame)[0]) == len(img) and fb.used["yolo"] == 1
+    bad = pitch_model.FallbackPitch(Scattered(), lambda: good)
+    assert len(bad(frame)[0]) == len(img) and bad.used == {"yolo": 0, "nbjw": 1, "none": 0}
