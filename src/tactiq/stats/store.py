@@ -26,6 +26,8 @@ from typing import Any, Iterable
 
 import pandas as pd
 
+from . import footballdata
+
 FBREF = {
     "source": "fbref",
     "name": "FBref",
@@ -179,8 +181,9 @@ def _merge_tables(rows: Iterable[dict]) -> list[dict]:
 class StatsStore:
     """Holds every season row in memory and answers search and profile questions."""
 
-    def __init__(self, imports_dir: Path, folders: list[Path] | None = None) -> None:
+    def __init__(self, imports_dir: Path, folders: list[Path] | None = None, data_dir: Path | None = None) -> None:
         self.imports_dir = imports_dir
+        self.data_dir = data_dir or imports_dir.parent
         self.folders = local_folders() if folders is None else folders
         self._lock = threading.Lock()
         self.players: list[dict] = []
@@ -210,6 +213,8 @@ class StatsStore:
 
     def reload(self) -> None:
         players, teams, files = self._load_files()
+        fd_players, fd_teams = footballdata.rows(footballdata.load(self.data_dir))
+        players, teams = players + fd_players, teams + fd_teams
         comps: dict[tuple, dict] = {}
         for kind, rows in (("players", players), ("teams", teams)):
             for r in rows:
@@ -263,7 +268,8 @@ class StatsStore:
     # questions ---------------------------------------------------------------------------
     def sources(self) -> dict:
         return {
-            "sources": [FBREF] if self.players or self.teams else [],
+            "sources": self._credits(self.players + self.teams),
+            "football_data": footballdata.status(self.data_dir),
             "competitions": sorted(self.competitions, key=lambda c: (c["source"], c["competition"], str(c["season"]))),
             "imports": self.imports,
             "players": len({norm(r["name"]) for r in self.players}),
@@ -329,12 +335,16 @@ class StatsStore:
             if norm(p["team"]) == norm(rs[0]["name"]) and (p["source"], p["competition"], p["season"]) in comps
         ]
         squad.sort(key=lambda p: (str(p["season"]), p["minutes"] or 0), reverse=True)
-        return {**self._summary(rs, "teams"), "rows": rs, "squad": squad, "credits": self._credits(rs)}
+        info: dict = {}
+        for r in rs:
+            for k, v in (r.get("info") or {}).items():
+                info.setdefault(k, v)
+        return {**self._summary(rs, "teams"), "info": info, "rows": rs, "squad": squad, "credits": self._credits(rs)}
 
     @staticmethod
     def _credits(rs: list[dict]) -> list[dict]:
         src = {r["source"] for r in rs}
-        return [FBREF] if "fbref" in src else []
+        return [c for c in (FBREF, footballdata.CREDIT) if c["source"] in src]
 
 
 _store: StatsStore | None = None

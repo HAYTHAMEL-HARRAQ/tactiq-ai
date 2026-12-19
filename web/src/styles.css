@@ -386,3 +386,5 @@ button.link:hover { text-decoration: underline; }
 .extra dl div { display: flex; justify-content: space-between; gap: var(--s2); border-bottom: 1px solid var(--line); padding: 2px 0; font-size: var(--t-xs); }
 .extra dt { color: var(--muted); }
 .extra dd { margin: 0; font-variant-numeric: tabular-nums; }
+h1.with-crest { display: flex; align-items: center; gap: var(--s3); }
+h1.with-crest img { width: 40px; height: 40px; object-fit: contain; }

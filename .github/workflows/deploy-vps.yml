@@ -1,5 +1,6 @@
 # Deploys TACTIQ AI to the Contabo VPS with Docker Compose (docker-compose.yml: API, worker, PostgreSQL).
 # Needs one repository secret: VPS_PASSWORD (the server's root password).
+# Optional secret: FOOTBALL_DATA_TOKEN (football-data.org API token) for the Players and Teams pages.
 # Optional repository variable: TACTIQ_PORT, to use a port other than 8100.
 # Runs on every push to main, or by hand from the Actions tab.
 name: Deploy to VPS
@@ -44,6 +45,21 @@ jobs:
           tar czf - --exclude=.git --exclude=web/node_modules . \
             | sshpass -e ssh -o StrictHostKeyChecking=accept-new root@$VPS_HOST \
               "mkdir -p $APP_DIR && tar xzf - -C $APP_DIR"
+
+      - name: Pass the football-data.org token to the server
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+        run: |
+          if [ -z "$FOOTBALL_DATA_TOKEN" ]; then
+            echo "::warning::No FOOTBALL_DATA_TOKEN secret: the Players and Teams pages show FBref imports only"
+            exit 0
+          fi
+          # sent through stdin into a file only root can read, so it never appears in a command line or log
+          printf 'FOOTBALL_DATA_TOKEN=%s\n' "$FOOTBALL_DATA_TOKEN" \
+            | sshpass -e ssh -o StrictHostKeyChecking=accept-new root@$VPS_HOST \
+              "umask 077 && cat > $APP_DIR/football-data.env"
+          echo "football-data.org token passed to the server"
 
       - name: Install Docker if needed, then build and start
         env:

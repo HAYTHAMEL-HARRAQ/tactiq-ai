@@ -42,13 +42,18 @@ MAX_UPLOAD_MB = int(os.environ.get("TACTIQ_MAX_UPLOAD_MB", "2048"))
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from ..stats import footballdata
+
     db.engine()
     stop = None
     if os.environ.get("TACTIQ_WORKER", "inline") == "inline":
         _, stop = worker.start_thread()
+    fd_stop = footballdata.start_background(db.data_dir(), on_done=lambda: _stats().reload())
     yield
     if stop is not None:
         stop.set()
+    if fd_stop is not None:
+        fd_stop.set()
 
 
 app = FastAPI(title="TACTIQ AI", version="0.1.0", lifespan=lifespan)

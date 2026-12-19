@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Icon } from "./Icons";
-import type { Credit, PlayerProfile, StatRow, StatsSources, StatSummary, TeamProfile } from "./types";
+import type { Credit, FootballDataStatus, Game, PlayerProfile, StatRow, StatsSources, StatSummary, TeamProfile } from "./types";
 
 type Kind = "players" | "teams";
 
@@ -10,7 +10,7 @@ const fmt = (v: number | null | undefined, digits = 0) =>
 const sum = (rows: StatRow[], k: string) => rows.reduce((a, r) => a + (Number(r.stats[k]) || 0), 0);
 const per90 = (v: number, min: number) => (min >= 90 ? (v / min) * 90 : null);
 const pct = (a: number, b: number) => (b ? (100 * a) / b : null);
-const sourceName = (s: string) => (s === "fbref" ? "FBref" : s);
+const sourceName = (s: string) => (s === "fbref" ? "FBref" : s === "football-data" ? "football-data.org" : s);
 
 const Credits = ({ credits }: { credits: Credit[] }) =>
   credits.length ? (
@@ -52,7 +52,7 @@ export const StatsSearch = ({ kind }: { kind: Kind }) => {
           <p className="crumbs"><a href="#/">Overview</a> / {title}</p>
           <h1>{title}</h1>
           <p className="lede">
-            Search {kind === "players" ? "a player" : "a team"} by name for FBref season stats from the leagues you have collected.
+            Search {kind === "players" ? "a player" : "a team"} by name: league tables, fixtures and results from football-data.org, plus FBref season stats from the leagues you import.
             {src ? ` ${fmt(kind === "players" ? src.players : src.teams)} ${kind} so far.` : ""}
           </p>
         </div>
@@ -65,7 +65,7 @@ export const StatsSearch = ({ kind }: { kind: Kind }) => {
         </label>
         {error && <p className="error">{error}</p>}
         {rows && rows.length === 0 && (
-          <div className="empty-note">{src && src.players + src.teams === 0 ? "No FBref data yet. Collect a league and import it below." : `No ${kind} match "${q}".`}</div>
+          <div className="empty-note">{src && src.players + src.teams === 0 ? "No data yet. football-data.org fills this once its token is on the server; FBref files can be imported below." : `No ${kind} match "${q}".`}</div>
         )}
         {rows && rows.length > 0 && (
           <div className="table-scroll"><table>
@@ -123,18 +123,19 @@ const Sources = ({ src, reload }: { src: StatsSources; reload: () => void }) => 
       <div className="card">
         <div className="card-head"><h2>Competitions</h2><span>{comps.length}</span></div>
         <div className="table-scroll"><table>
-          <thead><tr><th>Competition</th><th>Season</th><th className="num">Players</th><th className="num">Teams</th></tr></thead>
+          <thead><tr><th>Competition</th><th>Season</th><th>Source</th><th className="num">Players</th><th className="num">Teams</th></tr></thead>
           <tbody>
             {comps.map((c) => (
               <tr key={`${c.source}-${c.competition}-${c.season}`}>
-                <td>{c.competition}</td><td>{c.season}</td><td className="num">{fmt(c.players)}</td><td className="num">{fmt(c.teams)}</td>
+                <td>{c.competition}</td><td>{c.season}</td><td>{sourceName(c.source)}</td><td className="num">{fmt(c.players)}</td><td className="num">{fmt(c.teams)}</td>
               </tr>
             ))}
           </tbody>
         </table></div>
-        {comps.length === 0 && <div className="empty-note">Nothing imported yet.</div>}
+        {comps.length === 0 && <div className="empty-note">Nothing here yet.</div>}
         <Credits credits={src.sources} />
       </div>
+      <FootballData fd={src.football_data} />
       <div className="card">
         <div className="card-head"><h2>Add FBref data</h2><span>from your own computer</span></div>
         <p className="muted">The server never contacts FBref. In the tactiq-ai folder on your computer, collect a league, then send its files here:</p>
@@ -152,6 +153,33 @@ python -m tactiq.stats.upload data/fbref/processed --url ${window.location.origi
     </div>
   );
 };
+
+const FootballData = ({ fd }: { fd: FootballDataStatus }) => (
+  <div className="card">
+    <div className="card-head"><h2>football-data.org</h2><span>{fd.configured ? (fd.syncing ? "updating…" : "connected") : "waiting for the token"}</span></div>
+    <p className="muted">{fd.coverage}</p>
+    {!fd.configured && (
+      <p className="muted">Add the repository secret <b>{fd.token_env}</b> in GitHub (Settings, Secrets and variables, Actions) and run the deploy again. The server then fetches the data on its own, about 5 minutes for all 12 competitions.</p>
+    )}
+    {fd.error && <p className="error">Last update failed: {fd.error}</p>}
+    {fd.fetched_at && <p className="muted">Updated {new Date(fd.fetched_at).toLocaleString()} · refreshed every 12 hours, one request every 6.5 seconds to stay inside the free limit.</p>}
+    {fd.configured && !fd.fetched_at && !fd.error && <p className="muted">The first update is running; the pages fill in about 5 minutes.</p>}
+    {fd.competitions.length > 0 && (
+      <div className="table-scroll"><table>
+        <thead><tr><th>Competition</th><th>Season</th><th className="num">Teams</th><th className="num">Matches</th><th>Not in your plan</th></tr></thead>
+        <tbody>
+          {fd.competitions.map((c) => (
+            <tr key={c.code}>
+              <td>{c.name}</td><td>{c.season}</td><td className="num">{c.teams}</td><td className="num">{c.matches}</td>
+              <td className="muted">{c.not_in_plan.length ? c.not_in_plan.join(", ") : "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table></div>
+    )}
+    <Credits credits={[fd.credit]} />
+  </div>
+);
 
 const useProfile = <T,>(load: () => Promise<T>, deps: unknown[]) => {
   const [data, setData] = useState<T | null>(null);
@@ -257,8 +285,9 @@ export const TeamPage = ({ id }: { id: string }) => {
       <div className="view-head">
         <div>
           <p className="crumbs"><a href="#/">Overview</a> / <a href="#/teams">Teams</a> / {t.name}</p>
-          <h1>{t.name}</h1>
+          <h1 className="with-crest">{t.info.crest && <img src={String(t.info.crest)} alt="" />}{t.name}</h1>
           <p className="lede">{t.competitions.join(" · ")}</p>
+          <p className="muted">{[t.info.country, t.info.venue, t.info.founded && `founded ${t.info.founded}`, t.info.coach && `coach ${t.info.coach}`, t.info.form && `form ${t.info.form}`].filter(Boolean).join(" · ")}</p>
         </div>
       </div>
       <div className="tiles">
@@ -270,13 +299,14 @@ export const TeamPage = ({ id }: { id: string }) => {
       <div className="card">
         <div className="card-head"><h2>Season by season</h2><span>{rows.length}</span></div>
         <div className="table-scroll"><table>
-          <thead><tr><th>Competition</th><th className="num">MP</th><th className="num">W-D-L</th><th className="num">Goals</th><th className="num">xG</th><th className="num">Shots</th><th className="num">Pass %</th><th className="num">Poss %</th><th>Source</th></tr></thead>
+          <thead><tr><th>Competition</th><th className="num">Pos</th><th className="num">Pts</th><th className="num">MP</th><th className="num">W-D-L</th><th className="num">Goals</th><th className="num">xG</th><th className="num">Shots</th><th className="num">Pass %</th><th className="num">Poss %</th><th>Source</th></tr></thead>
           <tbody>
             {rows.map((r) => {
               const s = r.stats;
               return (
                 <tr key={`${r.source}-${r.competition}-${r.season}`}>
                   <td>{r.competition} <span className="muted">{r.season}</span></td>
+                  <td className="num">{fmt(s.position)}</td><td className="num">{fmt(s.points)}</td>
                   <td className="num">{fmt(s.matches)}</td>
                   <td className="num">{s.wins != null ? `${s.wins}-${s.draws}-${s.losses}` : "–"}</td>
                   <td className="num">{fmt(s.goals_for)}:{fmt(s.goals_against)}</td>
@@ -291,7 +321,8 @@ export const TeamPage = ({ id }: { id: string }) => {
           </tbody>
         </table></div>
       </div>
-      <div className="card">
+      <Fixtures rows={rows} team={t.name} />
+      {t.squad.length > 0 && <div className="card">
         <div className="card-head"><h2>Squad</h2><span>{t.squad.length}</span></div>
         <div className="table-scroll"><table>
           <thead><tr><th>Player</th><th>Competition</th><th className="num">MP</th><th className="num">Min</th><th className="num">G</th><th className="num">A</th><th className="num">xG</th></tr></thead>
@@ -306,7 +337,48 @@ export const TeamPage = ({ id }: { id: string }) => {
             ))}
           </tbody>
         </table></div>
-        <Credits credits={t.credits} />
+      </div>}
+      <Credits credits={t.credits} />
+    </div>
+  );
+};
+
+const DONE = new Set(["FINISHED", "AWARDED"]);
+
+/** Latest results and next fixtures, from football-data.org. */
+const Fixtures = ({ rows, team }: { rows: StatRow[]; team: string }) => {
+  const games = rows.flatMap((r) => (r.matches ?? []).map((g) => ({ ...g, competition: r.competition })));
+  if (!games.length) return null;
+  const played = games.filter((g) => DONE.has(g.status)).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")).slice(0, 8);
+  const next = games.filter((g) => !DONE.has(g.status) && g.status !== "CANCELLED").sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "")).slice(0, 5);
+  const result = (g: Game) => {
+    if (g.home_goals == null || g.away_goals == null) return "";
+    const us = g.home === team ? g.home_goals : g.away_goals;
+    const them = g.home === team ? g.away_goals : g.home_goals;
+    return us > them ? "W" : us < them ? "L" : "D";
+  };
+  const day = (d: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
+  return (
+    <div className="grid2">
+      <div className="card">
+        <div className="card-head"><h2>Latest results</h2><span>scores are delayed on the free plan</span></div>
+        {played.length === 0 ? <div className="empty-note">No results yet.</div> : (
+          <div className="table-scroll"><table><tbody>
+            {played.map((g, i) => (
+              <tr key={i}><td className="muted">{day(g.date)}</td><td>{g.home} <b>{g.home_goals}-{g.away_goals}</b> {g.away}</td><td className="num"><b>{result(g)}</b></td></tr>
+            ))}
+          </tbody></table></div>
+        )}
+      </div>
+      <div className="card">
+        <div className="card-head"><h2>Next fixtures</h2><span>{next.length}</span></div>
+        {next.length === 0 ? <div className="empty-note">No fixtures scheduled.</div> : (
+          <div className="table-scroll"><table><tbody>
+            {next.map((g, i) => (
+              <tr key={i}><td className="muted">{day(g.date)}</td><td>{g.home} v {g.away}</td><td className="muted">{g.competition}</td></tr>
+            ))}
+          </tbody></table></div>
+        )}
       </div>
     </div>
   );

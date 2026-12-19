@@ -383,6 +383,20 @@ ignores data/, so collected data and cache files are not committed.
 
 ### Searching players and teams
 
+The Players and Teams pages read two sources.
+
+**football-data.org.** Add your API token as the repository secret `FOOTBALL_DATA_TOKEN`
+(Settings > Secrets and variables > Actions); the deploy passes it to the server in a
+root-only file, never in the code or the logs. The server then fetches, for the free plan's
+12 competitions, the teams, league tables and fixtures and results (scores are delayed on the
+free plan), one request every 6.5 seconds to stay inside the limit of 10 a minute. It keeps
+them in `$TACTIQ_DATA/footballdata/cache.json` and refreshes them every 12 hours. Squads and
+top scorers are in football-data.org's paid Deep Data plan: they are asked for, and when the
+API refuses, the Players page says so instead of failing. Per-player stats (minutes, xG,
+passes, tackles) come from FBref files. Locally: `FOOTBALL_DATA_TOKEN=... tactiq serve`.
+
+**FBref files.**
+
 The Players and Teams pages search the collector's files and show a profile for each
 player or team: matches, minutes, goals, assists, expected goals, shots, cards and every
 other column of every table, season by season, plus a team's squad. The server never

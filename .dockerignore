@@ -11,3 +11,4 @@ web/dist
 venv
 space
 tests
+football-data.env

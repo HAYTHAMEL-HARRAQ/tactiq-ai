@@ -200,6 +200,13 @@ export type StatRow = {
   country?: string;
   stats: Record<string, number>;
   extra?: Record<string, Record<string, number>>;
+  info?: Record<string, string | number>;
+  matches?: Game[];
+};
+
+export type Game = {
+  date: string | null; status: string; matchday: number | null; stage: string | null;
+  home: string; away: string; home_goals: number | null; away_goals: number | null;
 };
 
 export type StatSummary = {
@@ -229,12 +236,24 @@ export type SquadRow = {
   matches: number | null; minutes: number | null; goals: number | null; assists: number | null; xg: number | null;
 };
 
-export type TeamProfile = StatSummary & { rows: StatRow[]; squad: SquadRow[]; credits: Credit[] };
+export type TeamProfile = StatSummary & { rows: StatRow[]; squad: SquadRow[]; credits: Credit[]; info: Record<string, string | number> };
+
+export type FootballDataStatus = {
+  configured: boolean;
+  token_env: string;
+  syncing: boolean;
+  error: string | null;
+  fetched_at: string | null;
+  competitions: { code: string; name: string; season: string; teams: number; matches: number; not_in_plan: string[] }[];
+  coverage: string;
+  credit: Credit;
+};
 
 export type StatsSources = {
   sources: Credit[];
   competitions: { competition: string; season: string; source: string; players: number; teams: number }[];
   imports: { file: string; entity?: string; rows?: number; error?: string }[];
+  football_data: FootballDataStatus;
   players: number;
   teams: number;
 };

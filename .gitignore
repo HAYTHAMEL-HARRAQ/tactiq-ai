@@ -21,3 +21,4 @@ web/dist/
 !.env.example
 build/
 models/nbjw/
+football-data.env
