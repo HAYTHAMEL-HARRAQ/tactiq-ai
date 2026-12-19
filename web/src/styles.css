@@ -350,6 +350,10 @@ video { width: 100%; border-radius: 6px; background: #000; display: block; }
 .formation-tags { position: absolute; top: var(--s3); left: var(--s4); right: var(--s4); display: flex; justify-content: space-between; pointer-events: none; z-index: 1; }
 .formation-tags span { padding: 3px 9px; border-radius: 6px; background: rgba(10, 15, 26, 0.8); font-size: var(--t-xs); font-weight: 600; }
 
+/* wide screens: the match video and the 2D pitch side by side, both in sync */
+@media (min-width: 1500px) {
+  .live-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+}
 /* small screens */
 @media (max-width: 1180px) {
   .analysis { grid-template-columns: minmax(0, 1fr); }

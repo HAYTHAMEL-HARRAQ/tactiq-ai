@@ -20,15 +20,22 @@ from .vision.tracking import VisionConfig, track
 log = logging.getLogger(__name__)
 
 
-def browser_video(path: Path) -> Path:
-    """Re-encode OpenCV's mp4v output to H.264 so it plays in a browser. No-op without ffmpeg."""
+def browser_video(path: Path, audio_from: str | Path | None = None) -> Path:
+    """Re-encode OpenCV's mp4v output to H.264 so it plays in a browser, with the sound of
+    `audio_from` (the uploaded match: OpenCV writes pictures only). Both start at the first frame,
+    so the sound stays in sync. No-op without ffmpeg."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not path.exists():
         return path
     tmp = path.with_name(path.stem + ".h264.mp4")
+    cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", str(path)]
+    if audio_from and Path(audio_from).exists():
+        # "?": a match uploaded without sound is fine
+        cmd += ["-i", str(audio_from), "-map", "0:v:0", "-map", "1:a:0?", "-c:a", "aac", "-b:a", "128k", "-shortest"]
+    else:
+        cmd += ["-an"]
     r = subprocess.run(
-        [ffmpeg, "-y", "-loglevel", "error", "-i", str(path), "-c:v", "libx264", "-preset", "veryfast",
-         "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(tmp)],
+        cmd + ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)],
         capture_output=True,
         check=False,
     )
@@ -53,6 +60,7 @@ def run(
     max_frames: int | None = None,
     progress: Callable[[str, float], None] | None = None,
     pdf: bool = True,
+    audio_from: str | Path | None = None,
 ) -> dict:
     """The whole chain. `progress(stage, fraction)` is called along the way."""
     out = Path(out)
@@ -79,9 +87,10 @@ def run(
             "and check the clicked landmarks"
         )
     say("encoding video", 0.0)
-    browser_video(out / "annotated.mp4")
+    sound = audio_from or video
+    browser_video(out / "annotated.mp4", sound)
     if (out / "match-view.mp4").exists():
-        browser_video(out / "match-view.mp4")
+        browser_video(out / "match-view.mp4", sound)
     say("analysis", 0.0)
     result = match_mod.analyse(
         out, names=names, half_time_s=half_time_s, writer=writer, goals=goals, score_start=score_start

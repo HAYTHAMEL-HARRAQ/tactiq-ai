@@ -193,6 +193,7 @@ def process(match_id: int) -> None:
             max_frames=max_frames,
             **_score_args(score),
             progress=progress,
+            audio_from=folder / video,  # the sound of the upload (a light copy has none)
         )
         stage_s[current[0]] = round(stage_s.get(current[0], 0.0) + time.monotonic() - current[1], 1)
         summary = {**summary_of(result), "processing_s": round(time.monotonic() - started, 1), "stage_s": stage_s}

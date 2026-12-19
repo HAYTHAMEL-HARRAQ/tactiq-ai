@@ -109,6 +109,7 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
   const [speed, setSpeed] = useState(1);
   const [tilt, setTilt] = useState(false);
   const [trails, setTrails] = useState(true);
+  const [muted, setMuted] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
   const [layers, setLayers] = useState({ lines: true, shadows: true, lanes: true, carrier: true });
   const flip = (k: keyof typeof layers) => setLayers((v) => ({ ...v, [k]: !v[k] }));
@@ -277,11 +278,11 @@ export const LiveView = ({ live, video, names, match }: { live: Live; video?: st
 
   return (
     <div className="analysis">
-      <div className="stack">
+      <div className="stack live-pair">
         {video && (
           <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-            <div className="live-head"><span><span className="dot" />Match video · tracking</span><span className="mono">{clock(t)} / {clock(total)}</span></div>
-            <video ref={ref} src={video} playsInline muted onClick={toggle}
+            <div className="live-head"><span><span className="dot" />Match video · tracking</span><span className="row" style={{ gap: 8 }}><button className="btn small" onClick={() => setMuted((m) => !m)} aria-pressed={!muted}>{muted ? "Sound off" : "Sound on"}</button><span className="mono">{clock(t)} / {clock(total)}</span></span></div>
+            <video ref={ref} src={video} playsInline muted={muted} onClick={toggle}
               onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
               onSeeked={(e) => setT(e.currentTarget.currentTime - offset)}
               onTimeUpdate={(e) => { if (!playing) setT(e.currentTarget.currentTime - offset); }} />
