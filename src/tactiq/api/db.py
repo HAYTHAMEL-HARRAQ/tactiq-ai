@@ -11,7 +11,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, DateTime, Float, Integer, String, Text, create_engine, select
+from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 STATUSES = ("uploaded", "queued", "processing", "done", "failed")
@@ -54,6 +54,9 @@ class Match(Base):
     # the real score, when known: {"start": [0, 0], "goals": [[754.0, 0], ...]} (seconds into the video, team)
     score: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # headline numbers for the list
+    # what the worker should do with a queued match: None = the whole chain from the video,
+    # "analysis" = only the analysis and the PDF again, from the tracking it already has
+    job: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
@@ -77,8 +80,81 @@ class Match(Base):
             "half_time_s": self.half_time_s,
             "score": self.score,
             "summary": self.summary,
+            "job": self.job,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class ClipNote(Base):
+    """Your tags and comment on one clip, or a clip you marked yourself (custom=True)."""
+
+    __tablename__ = "clip_notes"
+    __table_args__ = (UniqueConstraint("match_id", "clip_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    match_id: Mapped[int] = mapped_column(Integer, index=True)
+    clip_id: Mapped[str] = mapped_column(String(80))
+    tags: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    custom: Mapped[bool] = mapped_column(Boolean, default=False)
+    start: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end: Mapped[float | None] = mapped_column(Float, nullable=True)
+    label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    team: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class Playlist(Base):
+    """An ordered list of clips, from any matches, for a team meeting."""
+
+    __tablename__ = "playlists"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    # [{"match_id", "clip_id", "start", "end", "label", "note"}]
+    items: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+    def public(self) -> dict:
+        items = self.items or []
+        return {
+            "id": self.id,
+            "name": self.name,
+            "items": items,
+            "seconds": round(sum(max(0.0, float(i.get("end", 0)) - float(i.get("start", 0))) for i in items), 1),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class Drawing(Base):
+    """Arrows, zones, highlights and text drawn on a paused frame of a match video."""
+
+    __tablename__ = "drawings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    match_id: Mapped[int] = mapped_column(Integer, index=True)
+    t: Mapped[float] = mapped_column(Float)  # seconds into annotated.mp4
+    title: Mapped[str] = mapped_column(String(200), default="")
+    # [{"kind": "arrow"|"line"|"rect"|"ellipse"|"highlight"|"text"|"pen", "points": [[x, y], ...],
+    #   "color": "#rrggbb", "text": "..."}], x and y from 0 to 1 across the video frame
+    shapes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    clip_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+    def public(self) -> dict:
+        return {
+            "id": self.id,
+            "match_id": self.match_id,
+            "t": self.t,
+            "title": self.title,
+            "shapes": self.shapes or [],
+            "clip_id": self.clip_id,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
 

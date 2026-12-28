@@ -1,4 +1,4 @@
-import type { Analysis, Competition, CompetitionDetail, FbTeam, FootballDataStatus, MatchRow, PlayerProfile, StatsSources, StatSummary, TeamDetail, TeamProfile } from "./types";
+import type { Analysis, Clip, ClipsResponse, Drawing, DrawShape, Playlist, PlaylistItem, ScoutReport, ScoutTeam, Competition, CompetitionDetail, FbTeam, FootballDataStatus, MatchRow, PlayerProfile, StatsSources, StatSummary, TeamDetail, TeamProfile } from "./types";
 
 // Where the API lives. Empty when the dashboard is served by the API itself (the Space, or
 // `tactiq serve`); the Space's address when the dashboard is hosted elsewhere, such as Vercel.
@@ -11,6 +11,9 @@ const json = async <T,>(r: Response): Promise<T> => {
   }
   return r.json() as Promise<T>;
 };
+
+const send = <T,>(path: string, method: string, body: unknown) =>
+  fetch(BASE + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(json<T>);
 
 export const api = {
   list: () => fetch(BASE + "/api/matches").then(json<MatchRow[]>),
@@ -55,6 +58,30 @@ export const api = {
     fetch(`${BASE}/api/stats/search?kind=${kind}&q=${encodeURIComponent(q)}`).then(json<StatSummary[]>),
   statsPlayer: (id: string) => fetch(`${BASE}/api/stats/players/${encodeURIComponent(id)}`).then(json<PlayerProfile>),
   statsTeam: (id: string) => fetch(`${BASE}/api/stats/teams/${encodeURIComponent(id)}`).then(json<TeamProfile>),
+  reanalyse: (id: number) => fetch(`${BASE}/api/matches/${id}/reanalyse`, { method: "POST" }).then(json<MatchRow>),
+  clips: (id: number) => fetch(`${BASE}/api/matches/${id}/clips`).then(json<ClipsResponse>),
+  saveNote: (id: number, clipId: string, body: { tags?: string[]; comment?: string }) =>
+    send<{ id: string; tags: string[]; comment: string }>(`/api/matches/${id}/clips/${encodeURIComponent(clipId)}`, "PUT", body),
+  addClip: (id: number, body: { start: number; end: number; label: string; team?: number | null; tags?: string[] }) =>
+    send<Clip>(`/api/matches/${id}/clips`, "POST", body),
+  deleteClip: (id: number, clipId: string) => fetch(`${BASE}/api/matches/${id}/clips/${encodeURIComponent(clipId)}`, { method: "DELETE" }),
+  playlists: () => fetch(BASE + "/api/playlists").then(json<Playlist[]>),
+  playlist: (pid: number) => fetch(`${BASE}/api/playlists/${pid}`).then(json<Playlist>),
+  createPlaylist: (name: string, items: PlaylistItem[] = []) => send<Playlist>("/api/playlists", "POST", { name, items }),
+  editPlaylist: (pid: number, body: { name?: string; items?: PlaylistItem[] }) => send<Playlist>(`/api/playlists/${pid}`, "PATCH", body),
+  deletePlaylist: (pid: number) => fetch(`${BASE}/api/playlists/${pid}`, { method: "DELETE" }),
+  exportPlaylist: (pid: number) => send<{ state: string }>(`/api/playlists/${pid}/export`, "POST", {}),
+  playlistVideo: (pid: number) => `${BASE}/api/playlists/${pid}/export.mp4`,
+  playlistCsv: (pid: number) => `${BASE}/api/playlists/${pid}/export.csv`,
+  drawings: (id: number) => fetch(`${BASE}/api/matches/${id}/drawings`).then(json<Drawing[]>),
+  addDrawing: (id: number, body: { t: number; title: string; shapes: DrawShape[]; clip_id?: string | null }) =>
+    send<Drawing>(`/api/matches/${id}/drawings`, "POST", body),
+  editDrawing: (id: number, did: number, body: { title?: string; shapes?: DrawShape[] }) => send<Drawing>(`/api/matches/${id}/drawings/${did}`, "PATCH", body),
+  deleteDrawing: (id: number, did: number) => fetch(`${BASE}/api/matches/${id}/drawings/${did}`, { method: "DELETE" }),
+  drawingPng: (id: number, did: number) => `${BASE}/api/matches/${id}/drawings/${did}.png`,
+  scoutTeams: () => fetch(BASE + "/api/scouting/teams").then(json<ScoutTeam[]>),
+  scoutReport: (picks: string, name: string) => fetch(`${BASE}/api/scouting/report?matches=${encodeURIComponent(picks)}&name=${encodeURIComponent(name)}`).then(json<ScoutReport>),
+  scoutPdf: (picks: string, name: string) => `${BASE}/api/scouting/report.pdf?matches=${encodeURIComponent(picks)}&name=${encodeURIComponent(name)}`,
   statsImport: (form: FormData) =>
     fetch(BASE + "/api/stats/import", { method: "POST", body: form }).then(json<{ saved: { file: string; rows: number }[]; errors: string[] }>),
 };

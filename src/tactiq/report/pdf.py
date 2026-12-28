@@ -200,6 +200,8 @@ def build(m: dict, path: str | Path) -> Path:
             "small",
         ))
 
+    story += coach_pages(m, names, st)
+
     if m.get("comparison"):
         story.append(PageBreak())
         story.append(P("First half against second half", "h2"))
@@ -230,3 +232,127 @@ def build(m: dict, path: str | Path) -> Path:
                             bottomMargin=16 * mm, title="TACTIQ AI match report")
     doc.build(story)
     return path
+
+
+def _g(d, *keys):
+    for k in keys:
+        d = d.get(k) if isinstance(d, dict) else None
+    return d
+
+
+def coach_pages(m: dict, names, st) -> list:
+    """Pressing and defensive block, then build-up patterns."""
+    P = lambda text, style="body": Paragraph(escape(str(text)), st[style])  # noqa: E731
+    story: list = []
+    pr = (m["match"].get("pressing") or {}).get("teams")
+    if pr:
+        story.append(PageBreak())
+        story.append(P("Pressing and defensive block", "h2"))
+        story.append(P("Measured while the other team has the ball. The back line is the 4 deepest outfielders, "
+                       "measured from the team's own goal line: 40 m or more is a high block, under 25 m a low one."))
+        rows = [["", names[0], names[1]]]
+        for label, keys, unit in [
+            ("Block style (median back line)", ("block", "style"), ""),
+            ("Back line from own goal", ("block", "line_height_m"), " m"),
+            ("Front line from own goal", ("block", "front_m"), " m"),
+            ("Block length", ("block", "length_m"), " m"),
+            ("Block width", ("block", "width_m"), " m"),
+            ("Gap defence to midfield", ("block", "gap_def_mid_m"), " m"),
+            ("Gap midfield to attack", ("block", "gap_mid_att_m"), " m"),
+            ("Opponent touches under pressure (defender within 5 m)", ("pressure", "pressed_pct"), "%"),
+            ("  in the opponent's defensive third", ("pressure", "by_zone_pct", "high"), "%"),
+            ("PPDA (opponent passes per defensive action)", ("ppda", "value"), ""),
+            ("Balls lost in play", ("regains", "losses"), ""),
+            ("  won back within 5 s", ("regains", "pct_5s"), "%"),
+            ("  won back within 10 s", ("regains", "pct_10s"), "%"),
+            ("  median time to win it back", ("regains", "median_s"), " s"),
+            ("Pressed possessions faced", ("press_broken", "pressed_possessions"), ""),
+            ("  that beat the press", ("press_broken", "broken_pct"), "%"),
+        ]:
+            rows.append([label, _v(_g(pr.get("0"), *keys), unit), _v(_g(pr.get("1"), *keys), unit)])
+        story.append(_table(rows, (95, 37, 37)))
+        story.append(Spacer(1, 3 * mm))
+        story.append(_img(figures.pressing_map(m), 175))
+        story.append(P("Pressure is distance from the ball to the nearest defender only; body shape and how fast the "
+                       "defender closes in are not measured. With no ball height, a ball over the press looks like a pass "
+                       "along the ground.", "small"))
+    bu = (m["match"].get("buildup") or {}).get("teams")
+    if bu:
+        story.append(PageBreak())
+        story.append(P("Build-up patterns", "h2"))
+        story.append(P("How each team moves the ball from its own third to the box. Thirds are counted from the team's "
+                       "own goal line; lanes are left, centre and right as the attacking team sees them."))
+        rows = [["", names[0], names[1]]]
+        for label, keys, unit in [
+            ("Build-ups from own third", ("build_ups", "count"), ""),
+            ("  reaching the middle third", ("build_ups", "reached_pct", "middle_third"), "%"),
+            ("  reaching the final third", ("build_ups", "reached_pct", "final_third"), "%"),
+            ("  reaching the box", ("build_ups", "reached_pct", "box"), "%"),
+            ("  ending in a shot", ("build_ups", "reached_pct", "shot"), "%"),
+            ("  starting with a long pass (30 m+)", ("build_ups", "long_start_pct"), "%"),
+            ("Pass completion, own third", ("passes_by_phase", "build_up", "completion_pct"), "%"),
+            ("Pass completion, middle third", ("passes_by_phase", "progression", "completion_pct"), "%"),
+            ("Pass completion, final third", ("passes_by_phase", "final_third", "completion_pct"), "%"),
+            ("Forward metres by carrying", ("progression", "carry_share_pct"), "%"),
+            ("Progressive carries (10 m+)", ("progression", "progressive_carries"), ""),
+            ("Final-third entries", ("final_third_entries", "count"), ""),
+            ("  left / centre / right", None, ""),
+            ("Box entries", ("box_entries", "count"), ""),
+        ]:
+            if keys is None:
+                lane = lambda t: "/".join(str(_g(bu.get(t), "final_third_entries", "by_lane", k) or 0) for k in ("left", "centre", "right"))  # noqa: E731
+                rows.append([label, lane("0"), lane("1")])
+                continue
+            rows.append([label, _v(_g(bu.get("0"), *keys), unit), _v(_g(bu.get("1"), *keys), unit)])
+        story.append(_table(rows, (95, 37, 37)))
+        story.append(Spacer(1, 3 * mm))
+        story.append(_img(figures.buildup_map(m), 175))
+        for t in ("0", "1"):
+            story.append(P(f"{names[int(t)]}: passing network by phase", "h3"))
+            story.append(_img(figures.phase_networks(m, t), 175))
+    return story
+
+
+def build_scouting(r: dict) -> bytes:
+    """The opponent scouting report as PDF bytes."""
+    st = _styles()
+    P = lambda text, style="body": Paragraph(escape(str(text)), st[style])  # noqa: E731
+    story = [P("TACTIQ AI scouting report", "small"), P(f"{r['team']}: how they play", "title"), P(r.get("sample_note", ""), "small"),
+             Spacer(1, 3 * mm)]  # fmt: skip
+    story.append(P("Habits", "h2"))
+    for h in r.get("habits", []):
+        story.append(Paragraph(f"<b>{escape(h['area'])}:</b> {escape(h['text'])} <font color='#6b7280'>({escape(h['evidence'])})</font>",
+                               st["bullet"], bulletText="•"))  # fmt: skip
+    story.append(P("How to play against them", "h2"))
+    for a in r.get("advice", []):
+        story.append(Paragraph(escape(a), st["bullet"], bulletText="•"))
+    story.append(P("Numbers by match", "h2"))
+    ms = r.get("matches", [])[:6]
+    head = ["Measure"] + [f"v {(x.get('opponent') or '?')[:14]}" for x in ms] + ["Median"]
+    rows = [head]
+    for meas in r.get("measures", []):
+        u = meas["unit"]
+        rows.append([Paragraph(escape(meas["label"]), st["small"])] + [_v(x["values"].get(meas["key"]), u) for x in ms] + [_v(meas["value"], u)])
+    rows.insert(1, ["Formation"] + [x.get("formation") or "–" for x in ms] + [(r.get("formations") or [{}])[0].get("formation", "–")])
+    w_first = 62
+    rest = (174 - w_first) / (len(ms) + 1)
+    story.append(_table(rows, [w_first] + [rest] * (len(ms) + 1)))
+    if len(r.get("matches", [])) > 6:
+        story.append(P(f"The first 6 of {len(r['matches'])} matches are shown; the median uses all of them.", "small"))
+    story.append(PageBreak())
+    story.append(P("Where things happen (they attack left to right)", "h2"))
+    story.append(_img(figures.scouting_map(r.get("points") or {}), 175))
+    lanes = r.get("lanes") or {}
+    rows = [["Lane (as they attack)", "Left", "Centre", "Right"]]
+    for key, label in (("final_third", "Final-third entries"), ("box", "Box entries"), ("press_broken_against", "Press beaten against them"),
+                       ("build_up_end", "Build-ups reaching the final third")):  # fmt: skip
+        d = lanes.get(key) or {}
+        rows.append([label, d.get("left", 0), d.get("centre", 0), d.get("right", 0)])
+    story.append(_table(rows, (80, 30, 30, 30)))
+    story.append(P("Lanes for 'press beaten' are seen from the team that beat it. Every number comes from tracked positions "
+                   "in video, so passes, pressure and shots are estimates; the README says how far each can be trusted.", "small"))
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
+                            title=f"TACTIQ AI scouting report: {r['team']}")  # fmt: skip
+    doc.build(story)
+    return buf.getvalue()

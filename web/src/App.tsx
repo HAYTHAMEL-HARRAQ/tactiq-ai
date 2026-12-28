@@ -3,6 +3,8 @@ import { api } from "./api";
 import { Dashboard, Matches, Roadmap, Upload } from "./Dashboard";
 import { Icon } from "./Icons";
 import { MatchView } from "./MatchView";
+import { Playlists } from "./Clips";
+import { Scouting } from "./Scouting";
 import { ServerStatus } from "./ServerStatus";
 import { ClubPage, CompetitionPage, GlobalSearch, TeamsHome } from "./Football";
 import { PlayerPage, StatsSearch, TeamPage } from "./Stats";
@@ -38,6 +40,8 @@ const useMatches = () => {
 const NAV = [
   { href: "#/", label: "Overview", icon: Icon.overview, on: (h: string) => h === "#/" || h === "#" },
   { href: "#/matches", label: "Match Analysis", icon: Icon.match, on: (h: string) => /^#\/(matches|match\/|upload)/.test(h) },
+  { href: "#/playlists", label: "Clips & playlists", icon: Icon.clips, on: (h: string) => h.startsWith("#/playlists") },
+  { href: "#/scouting", label: "Scouting", icon: Icon.scout, on: (h: string) => h.startsWith("#/scouting") },
   { href: "#/players", label: "Players", icon: Icon.players, on: (h: string) => h.startsWith("#/players") },
   { href: "#/teams", label: "Teams", icon: Icon.teams, on: (h: string) => h.startsWith("#/teams") || h.startsWith("#/competitions") },
   { href: "#/analytics", label: "Analytics", icon: Icon.analytics, on: (h: string) => h.startsWith("#/analytics"), soon: true },
@@ -57,6 +61,8 @@ export const App = () => {
   if (calib) page = <MatchView id={Number(calib[1])} />; // old links to the removed pitch-marking page
   else if (match) page = <MatchView id={Number(match[1])} />;
   else if (hash.startsWith("#/upload")) page = <Upload />;
+  else if (hash.startsWith("#/playlists")) page = <Playlists />;
+  else if (hash.startsWith("#/scouting")) page = <Scouting />;
   else if (hash.startsWith("#/matches")) page = <Matches rows={rows} setRows={setRows} error={error} query="" />;
   else if (stat?.[1] === "players") page = stat[2] ? <PlayerPage id={decodeURIComponent(stat[2])} /> : <StatsSearch key="players" kind="players" />;
   else if (stat?.[1] === "teams") page = !stat[2] ? <TeamsHome /> : /^\d+$/.test(stat[2]) ? <ClubPage id={Number(stat[2])} /> : <TeamPage id={decodeURIComponent(stat[2])} />;
@@ -83,7 +89,7 @@ export const App = () => {
         </nav>
         <div className="side-foot">
           <b>Football video in, tactical analysis out.</b>
-          Detection, tracking, pitch mapping and nine match measures.
+          Tracking, nine match measures, clips, pressing, build-up and scouting for coaches.
         </div>
       </aside>
       <div>

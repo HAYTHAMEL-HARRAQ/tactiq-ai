@@ -20,5 +20,8 @@ export const Icon = {
   back: () => <Svg><path d="M14 6l-6 6 6 6" /></Svg>,
   next: () => <Svg><path d="M10 6l6 6-6 6" /></Svg>,
   report: () => <Svg><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h6" /></Svg>,
+  clips: () => <Svg><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 9.5v5l4-2.5z" fill="currentColor" /><path d="M3 9h3M3 15h3M18 9h3M18 15h3" /></Svg>,
+  scout: () => <Svg><circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.6-4.6M10.5 7v7M7 10.5h7" /></Svg>,
+  pen: () => <Svg><path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z" /><path d="M14 7l3 3" /></Svg>,
   spark: () => <Svg><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z" /></Svg>,
 };

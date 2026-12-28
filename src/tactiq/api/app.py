@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 
-from . import db, worker
+from . import coach, db, worker
 
 VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
 FILES = {
@@ -286,6 +286,7 @@ def _remove_demo_matches() -> None:
 
 
 def _delete(match_id: int) -> None:
+    coach.delete_for_match(match_id)
     with db.session() as s, s.begin():
         m = s.get(db.Match, match_id)
         if m is not None:
@@ -441,7 +442,7 @@ def process(match_id: int):
     m = _get(match_id)
     if m.status in ("queued", "processing"):
         raise HTTPException(409, f"already {m.status}")
-    db.update(match_id, status="queued", stage="queued", progress=0.0, error=None)
+    db.update(match_id, status="queued", stage="queued", progress=0.0, error=None, job=None)
     return _get(match_id).public()
 
 
@@ -493,6 +494,22 @@ def file(match_id: int, name: str):
         raise HTTPException(404, f"{name} is not there yet")
     filename = f"tactiq-{m.id}-{name}" if name == "report.pdf" else None
     return FileResponse(path, media_type=FILES[name], filename=filename)
+
+
+@app.post("/api/matches/{match_id}/reanalyse", status_code=202)
+def reanalyse(match_id: int):
+    """Run only the analysis and the PDF again, from the tracking the match already has: new
+    measures (clips, pressing, build-up) for an old match without tracking the video again."""
+    m = _get(match_id)
+    if m.status in ("queued", "processing"):
+        raise HTTPException(409, f"already {m.status}")
+    if not (_run_folder(m) / "pitch.csv").exists():
+        raise HTTPException(409, "this match has no tracking yet; press Analyse to run it from the video")
+    db.update(match_id, status="queued", stage="queued", progress=0.0, error=None, job="analysis")
+    return _get(match_id).public()
+
+
+app.include_router(coach.router)
 
 
 # --------------------------------------------------------------------------- dashboard

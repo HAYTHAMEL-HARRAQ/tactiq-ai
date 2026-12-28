@@ -25,7 +25,10 @@ export type MatchRow = {
     distance_km?: [number, number];
     pass_accuracy?: [number | null, number | null];
     processing_s?: number;
+    coach_tools?: number;
+    clips?: number;
   } | null;
+  job?: string | null;
   created_at: string | null;
 };
 
@@ -121,6 +124,8 @@ export type Segment = {
   passes: Pass[];
   networks?: Record<TeamKey, Network>;
   actions?: Actions;
+  pressing?: Pressing;
+  buildup?: Buildup;
 };
 
 export type Evidence = { measure: string; value: number | string; unit: string; context: string };
@@ -303,4 +308,95 @@ export type TeamDetail = FbTeam & {
   results: FbMatch[];
   fixtures: FbMatch[];
   squad: { name: string; position: string; nationality: string; date_of_birth: string }[];
+};
+
+// ---------------------------------------------------------------- coach tools
+
+export type Clip = {
+  id: string;
+  type: string;
+  label: string;
+  group: string;
+  team: number | null;
+  frame: number | null;
+  t: number | null;
+  start: number;
+  end: number;
+  text: string;
+  x: number | null;
+  y: number | null;
+  half: "own" | "opponent" | null;
+  third: "defensive" | "middle" | "final" | null;
+  players: number[];
+  tags: string[];
+  comment: string;
+  lane?: string;
+  outcome?: string;
+  advantageous?: boolean;
+  regained_s?: number | null;
+};
+export type ClipType = { type: string; label: string; group: string; count: number };
+export type ClipsResponse = { clips: Clip[]; types: ClipType[]; groups: string[]; tags: string[]; complete: boolean };
+
+export type PlaylistItem = { match_id: number; clip_id: string; start: number; end: number; label: string; note: string; match_title?: string };
+export type ExportState = { state: "none" | "working" | "ready" | "stale" | "failed"; progress?: number; error?: string; size_mb?: number };
+export type Playlist = { id: number; name: string; items: PlaylistItem[]; seconds: number; export: ExportState; updated_at: string | null };
+
+export type ShapeKind = "arrow" | "line" | "rect" | "ellipse" | "poly" | "highlight" | "pen" | "text";
+export type DrawShape = { kind: ShapeKind; points: [number, number][]; color: string; text?: string; dashed?: boolean; r?: number; spot?: boolean };
+export type Drawing = { id: number; match_id: number; t: number; title: string; shapes: DrawShape[]; clip_id: string | null };
+
+export type BlockDraw = { back_x: number; mid_x: number | null; front_x: number; y0: number; y1: number };
+export type PressTeam = {
+  block?: {
+    samples: number; style: "high" | "mid" | "low"; style_share_pct: Record<"high" | "mid" | "low", number | null>;
+    line_height_m: number | null; midfield_m: number | null; front_m: number | null; length_m: number | null; width_m: number | null;
+    gap_def_mid_m: number | null; gap_mid_att_m: number | null; draw: BlockDraw;
+    by_ball_zone: Record<string, { samples: number; line_height_m: number | null; length_m: number | null }>;
+  };
+  pressure?: { samples: number; pressed_pct: number | null; nearest_m: number | null; near_10m: number; by_zone_pct: Record<string, number | null> };
+  ppda?: { passes: number; defensive_actions: number; value: number | null };
+  regains?: { losses: number; within_5s: number; within_10s: number; pct_5s: number | null; pct_10s: number | null; median_s: number | null; lost_in_own_half: number };
+  press_broken?: { pressed_possessions: number; broken: number; broken_pct: number | null; by_lane: Record<string, number>; by_how: Record<string, number> };
+};
+export type Loss = { t: number; frame: number; team: number; x: number; y: number; half: string; third: string; regained_s: number | null; regain_x: number | null; regain_y: number | null };
+export type PressBreak = { t: number; frame: number; team: number; against: number; how: string; x0: number; y0: number; x1: number; y1: number; lane: string; seconds: number };
+export type Pressing = { teams: Record<TeamKey, PressTeam>; losses: Loss[]; breaks: PressBreak[] };
+
+export type PhaseKey = "build_up" | "progression" | "final_third";
+export type BuildTeam = {
+  passes_by_phase: Record<PhaseKey, { attempts: number; completed: number; completion_pct: number | null; forward_pct: number | null; long_pct: number | null }>;
+  networks: Record<PhaseKey, Network>;
+  progression: { forward_m_by_pass: number; forward_m_by_carry: number; carry_share_pct: number | null; progressive_passes: number; progressive_carries: number };
+  final_third_entries: { count: number; by_lane: Record<string, number>; by_how: Record<string, number> };
+  box_entries: { count: number; by_lane: Record<string, number>; by_how: Record<string, number> };
+  build_ups: { count: number; reached_pct: Record<"middle_third" | "final_third" | "box" | "shot", number | null>; long_start_pct: number | null; median_s_to_final_third: number | null };
+};
+export type Entry = { t: number; frame: number; team: number; kind: "final_third" | "box"; how: string; x: number; y: number; x0: number | null; y0: number | null; lane: string };
+export type BuildUp = { t: number; frame: number; team: number; outcome: string; start: string; furthest_m: number };
+export type Buildup = { teams: Record<TeamKey, BuildTeam>; entries: Entry[]; build_ups: BuildUp[]; carries: unknown[] };
+
+export type ScoutTeam = { name: string; matches: { match_id: number; title: string; team: 0 | 1; opponent: string; date: string | null; coach_tools: boolean }[] };
+export type ScoutMeasure = { key: string; label: string; unit: string; digits: number; value: number | null };
+export type ScoutReport = {
+  team: string;
+  n_matches: number;
+  minutes: number;
+  matches: { match_id: number; title: string; opponent: string; minutes: number; formation: string | null; score?: string; values: Record<string, number | null> }[];
+  measures: ScoutMeasure[];
+  formations: { formation: string; matches: number }[];
+  lanes: Record<string, Record<"left" | "centre" | "right", number>>;
+  totals: Record<string, number>;
+  points: {
+    losses: { x: number; y: number; regained: boolean; match_id: number }[];
+    regains: { x: number; y: number; advantageous: boolean }[];
+    breaks_against: { x0: number; y0: number; x1: number; y1: number }[];
+    entries: { x: number; y: number; kind: string; lane: string }[];
+    shots: { x: number; y: number; outcome: string }[];
+  };
+  habits: { area: string; text: string; evidence: string }[];
+  advice: string[];
+  sample_note: string;
+  missing: number[];
+  needs_update: number[];
 };

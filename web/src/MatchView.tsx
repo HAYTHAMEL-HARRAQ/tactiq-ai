@@ -4,10 +4,12 @@ import { DetectPreview } from "./DetectPreview";
 import { PitchPreview } from "./PitchPreview";
 import { Icon } from "./Icons";
 import { LiveView } from "./LiveView";
+import { ClipsTab } from "./Clips";
+import { BuildUpTab, PressingTab } from "./Coach";
 import { ActionsPitch, AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
 import type { ActionTeam, Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
 
-const TABS = ["Overview", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
+const TABS = ["Overview", "Clips", "Pressing", "Build-up", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
 type Tab = (typeof TABS)[number];
 const KEYS: TeamKey[] = ["0", "1"];
 
@@ -52,7 +54,8 @@ export const MatchView = ({ id }: { id: number }) => {
   if (row.status !== "done" || !data) return <Waiting row={row} onRow={setRow} />;
 
   const names: [string, string] = [row.teams[0] || data.teams["0"].name, row.teams[1] || data.teams["1"].name];
-  const tabs = TABS.filter((t) => t !== "Video" || row.kind === "video");
+  const tabs = TABS.filter((t) => (t !== "Video" && t !== "Clips") || row.kind === "video");
+  const coach = Boolean(data.match.pressing);
   const live = data.live && data.live.frames.length > 0 ? data.live : null;
   const score = data.match.actions?.score;
   const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
@@ -84,11 +87,17 @@ export const MatchView = ({ id }: { id: number }) => {
         </div>
       </div>
       {live ? (
-        <LiveView live={live} names={names} match={data.match} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} hasSound={hasSound} />
+        <LiveView live={live} names={names} match={data.match} matchId={id} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} hasSound={hasSound} />
       ) : (
         <div className="card row" style={{ justifyContent: "space-between" }}>
           <p className="muted" style={{ margin: 0 }}>This match was analysed before the synced video and pitch view existed. Run it again to get it.</p>
           <button className="btn primary" onClick={() => api.process(id).then(() => window.location.reload())}>Analyse again</button>
+        </div>
+      )}
+      {!coach && (
+        <div className="card row" style={{ justifyContent: "space-between", marginTop: 16 }}>
+          <p className="muted" style={{ margin: 0 }}>New for coaches: clips by event type, pressing and the defensive block, build-up patterns and scouting. This match was analysed before them; update it to add them. It reuses the tracking, so it takes a minute or two, not a full run.</p>
+          <button className="btn primary" onClick={() => api.reanalyse(id).then(() => window.location.reload())}>Update the analysis</button>
         </div>
       )}
       <div className="tabs" role="tablist" aria-label="Deeper analysis">
@@ -101,6 +110,9 @@ export const MatchView = ({ id }: { id: number }) => {
           <Overview d={data} names={names} />
         </>
       )}
+      {tab === "Clips" && <ClipsTab id={id} names={names} title={row.title} />}
+      {tab === "Pressing" && <PressingTab d={data} names={names} />}
+      {tab === "Build-up" && <BuildUpTab d={data} names={names} />}
       {tab === "Positions" && <Positions d={data} names={names} />}
       {tab === "Passing" && <Passing d={data} names={names} />}
       {tab === "Actions" && <ActionsTab d={data} names={names} />}

@@ -14,6 +14,7 @@ import os
 import threading
 import time
 import traceback
+from pathlib import Path
 
 from . import db
 
@@ -128,6 +129,8 @@ def summary_of(result: dict) -> dict:
         "distance_km": [round((teams[t].get("distance_m") or 0) / 1000, 1) for t in ("0", "1")],
         "pass_accuracy": [(teams[t].get("passing") or {}).get("completion_pct") for t in ("0", "1")],
         "shots": (result.get("source") or {}).get("shots"),
+        "clips": len(result.get("clips", [])),
+        "coach_tools": 1,  # this analysis has clips, pressing and build-up
     }
 
 
@@ -143,6 +146,7 @@ def process(match_id: int) -> None:
         video, calibration = m.video, m.calibration
         half_time_s, max_frames = m.half_time_s, m.max_frames
         score = m.score or {}
+        job = m.job
 
     last = [0.0]
     started = time.monotonic()
@@ -161,6 +165,8 @@ def process(match_id: int) -> None:
             db.update(match_id, stage=stage, progress=float(frac))
 
     run = folder / "run"
+    if job == "analysis":
+        return _analysis_only(match_id, run, names, half_time_s, score, progress, started)
     try:
         if kind == "demo":
             raise ValueError("the demo match has been removed")
@@ -197,12 +203,40 @@ def process(match_id: int) -> None:
         )
         stage_s[current[0]] = round(stage_s.get(current[0], 0.0) + time.monotonic() - current[1], 1)
         summary = {**summary_of(result), "processing_s": round(time.monotonic() - started, 1), "stage_s": stage_s}
-        db.update(match_id, status="done", stage="done", progress=1.0, summary=summary, error=None)
+        db.update(match_id, status="done", stage="done", progress=1.0, summary=summary, error=None, job=None)
     except Stopped:
         log.info("match %s stopped", match_id)
     except Exception as e:  # the match is marked failed; the worker carries on
         log.error("match %s failed: %s", match_id, traceback.format_exc())
-        db.update(match_id, status="failed", error=f"{type(e).__name__}: {e}"[:2000])
+        db.update(match_id, status="failed", error=f"{type(e).__name__}: {e}"[:2000], job=None)
+
+
+def _analysis_only(match_id: int, run: Path, names, half_time_s, score: dict, progress, started: float) -> None:
+    """Run the analysis and the PDF again from the tracking files the match already has: new
+    measures for an old match in seconds, without tracking the video again."""
+    from ..analysis import match as match_mod
+    from ..report import pdf as pdf_mod
+
+    try:
+        if not (run / "pitch.csv").exists():
+            raise ValueError("this match has no tracking files yet; press Analyse to run it from the video")
+        progress("analysis", 0.0)
+        result = match_mod.analyse(run, names=names, half_time_s=half_time_s, writer="auto", **_score_args(score))
+        progress("report", 0.0)
+        pdf_mod.build(result, run / "report.pdf")
+        with db.session() as s:
+            m = s.get(db.Match, match_id)
+            old = dict(m.summary or {}) if m is not None else {}
+        summary = {**old, **summary_of(result), "analysis_updated_s": round(time.monotonic() - started, 1)}
+        db.update(match_id, status="done", stage="done", progress=1.0, summary=summary, error=None, job=None)
+    except Stopped:
+        log.info("match %s stopped", match_id)
+    except Exception as e:
+        log.error("match %s analysis failed: %s", match_id, traceback.format_exc())
+        # the earlier analysis is still there: keep showing it, with the reason the update failed
+        status = "done" if (run / "match.json").exists() else "failed"
+        db.update(match_id, status=status, stage=status, progress=1.0 if status == "done" else 0.0,
+                  error=f"Updating the analysis failed: {type(e).__name__}: {e}"[:2000], job=None)
 
 
 def _seconds(source, max_frames: int | None) -> float:

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "./api";
 import { Pitch } from "./charts";
+import { DrawingOverlay, DrawLayer } from "./Draw";
 import { Icon } from "./Icons";
 import { moment, OWN_RADIUS, type P } from "./tactics";
-import type { Live, LiveEntry, Segment } from "./types";
+import type { Drawing, Live, LiveEntry, Segment } from "./types";
 
 type Dot = { k: number; x: number; y: number };
 
@@ -102,8 +104,14 @@ const SHOT_NOTE: Record<string, [string, string]> = {
   wide: ["", ""],
 };
 
-export const LiveView = ({ live, video, names, match, hasSound }: { live: Live; video?: string; names: [string, string]; match: Segment; hasSound?: boolean | null }) => {
+export const LiveView = ({ live, video, names, match, hasSound, matchId }: { live: Live; video?: string; names: [string, string]; match: Segment; hasSound?: boolean | null; matchId?: number }) => {
   const ref = useRef<HTMLVideoElement>(null);
+  const [drawing, setDrawing] = useState(false);
+  const [drawings, setDrawings] = useState<Drawing[]>([]);
+  const [stopAt, setStopAt] = useState(true);
+  useEffect(() => {
+    if (matchId != null && video) api.drawings(matchId).then(setDrawings).catch(() => undefined);
+  }, [matchId, video]);
   const [t, setT] = useState(0); // seconds into the analysed clip
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -140,14 +148,23 @@ export const LiveView = ({ live, video, names, match, hasSound }: { live: Live; 
     let last = performance.now();
     const tick = (now: number) => {
       const v = ref.current;
-      if (v) setT(v.currentTime - offset);
-      else setT((x) => (x + ((now - last) / 1000) * speed) % Math.max(total, 0.1));
+      if (v) {
+        const prev = lastVideoT.current;
+        const cur = v.currentTime;
+        lastVideoT.current = cur;
+        if (stopAt && cur > prev && cur - prev < 1) {
+          const hit = drawings.find((d) => d.t > prev && d.t <= cur);
+          if (hit) { v.pause(); v.currentTime = hit.t; }
+        }
+        setT(v.currentTime - offset);
+      } else setT((x) => (x + ((now - last) / 1000) * speed) % Math.max(total, 0.1));
       last = now;
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, offset, total]);
+  }, [playing, speed, offset, total, stopAt, drawings]);
+  const lastVideoT = useRef(0);
 
   useEffect(() => {
     if (ref.current) ref.current.playbackRate = speed;
@@ -283,6 +300,9 @@ export const LiveView = ({ live, video, names, match, hasSound }: { live: Live; 
       ? { value: `${fresh.length_m.toFixed(1)} m`, label: `${fresh.kind} length` }
       : null;
 
+  const videoT = t + offset;
+  const drawNow = drawings.find((d) => Math.abs(d.t - videoT) < 0.3) ?? null;
+
   const T0 = match.teams["0"];
   const T1 = match.teams["1"];
   const inView = (tm: number) => dots.filter((d) => live.tracks[d.k]?.team === tm).length;
@@ -294,11 +314,20 @@ export const LiveView = ({ live, video, names, match, hasSound }: { live: Live; 
           <div className="card" style={{ padding: 0, overflow: "hidden" }}>
             <div className="live-head"><span><span className="dot" />Match video · tracking</span><span className="row" style={{ gap: 8 }}>{hasSound === false
                 ? <span className="muted" title="This match was analysed before videos kept their sound">No sound in this video: run it again to add it</span>
-                : <button className="btn small" onClick={soundToggle} aria-pressed={!muted}>{muted ? "Sound off" : "Sound on"}</button>}<span className="mono">{clock(t)} / {clock(total)}</span></span></div>
-            <video ref={ref} src={video} playsInline onClick={toggle}
-              onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-              onSeeked={(e) => setT(e.currentTarget.currentTime - offset)}
-              onTimeUpdate={(e) => { if (!playing) setT(e.currentTarget.currentTime - offset); }} />
+                : <button className="btn small" onClick={soundToggle} aria-pressed={!muted}>{muted ? "Sound off" : "Sound on"}</button>}{matchId != null && <button className="btn small" onClick={() => { ref.current?.pause(); setDrawing(true); }} title="Pause and draw arrows, zones and player highlights on this frame">Draw</button>}
+                {drawings.length > 0 && <button className={`btn small${stopAt ? " on" : ""}`} aria-pressed={stopAt} onClick={() => setStopAt((x) => !x)} title="Pause the video at each saved drawing">Stop at drawings ({drawings.length})</button>}
+                <span className="mono">{clock(t)} / {clock(total)}</span></span></div>
+            <div className="vwrap">
+              <video ref={ref} src={video} playsInline onClick={drawing ? undefined : toggle}
+                onPlay={() => { setPlaying(true); lastVideoT.current = ref.current?.currentTime ?? 0; }} onPause={() => setPlaying(false)}
+                onSeeked={(e) => { setT(e.currentTarget.currentTime - offset); lastVideoT.current = e.currentTarget.currentTime; }}
+                onTimeUpdate={(e) => { if (!playing) setT(e.currentTarget.currentTime - offset); }} />
+              {drawing && matchId != null && (
+                <DrawLayer video={ref} matchId={matchId} t={ref.current?.currentTime ?? 0} onClose={() => setDrawing(false)}
+                  onSaved={(d) => setDrawings((x) => [...x, d].sort((a, b) => a.t - b.t))} />
+              )}
+              {!drawing && !playing && drawNow && <DrawingOverlay video={ref} drawing={drawNow} />}
+            </div>
           </div>
         )}
 

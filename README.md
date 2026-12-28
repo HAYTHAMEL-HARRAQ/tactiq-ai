@@ -5,7 +5,10 @@ and ball in a match video, tracks them, splits the two teams by shirt colour and
 on a 2D pitch. Then it measures what the teams did: possession, passing networks, shape and
 line heights, formations, transitions, first half against second half, and nine possession and
 action measures (dangerous possessions, high intensity actions, drives past the defensive line,
-recoveries in advantageous positions and more). A report writer turns
+recoveries in advantageous positions and more). For coaches it adds a clip library with tags,
+comments and playlists you can export as one video, pressing and defensive block analysis,
+build-up patterns, drawing on the paused video, and an opponent scouting report across several
+matches. A report writer turns
 the numbers into plain findings, each tied to the measurement behind it, and the dashboard
 exports everything as a PDF.
 
@@ -212,6 +215,49 @@ What video alone cannot give:
 - **Who is the goalkeeper,** when the detector has no goalkeeper class. Then the deepest player
   well behind the rest, near their own goal, is taken as the keeper.
 
+## Coach tools
+
+Five tools built on top of the analysis, for team analysis and the team meeting.
+
+| Tool | Where | What it does |
+|---|---|---|
+| Clip library | Match page, **Clips** tab | Every moment of a type, back to back: balls lost (filter by own half or the opponent's), won back within 5 s, beat the press, build-ups from the back, final-third and box entries, shots, goals, recoveries, interceptions, drives, progressive passes and carries, counter-attacks, high-intensity runs. Tag clips, add comments, mark your own clip at any moment, add clips to playlists. |
+| Playlists | **Clips & playlists** page | Clips from any matches in your order, with a note on each. Play them in the browser, download the list as CSV, or **make one video**: an MP4 with a title card before each clip and a 4-second still on every drawing made inside a clip (1280x720, no sound; 20 minutes at most). |
+| Pressing and defensive block | Match page, **Pressing** tab, and the PDF | Block height (back, midfield and front lines from the team's own goal, high/mid/low share), length, width and the gaps between lines, by where the ball is; opponent touches under pressure; PPDA; balls lost and how fast they were won back; pressed possessions and where the press was broken (pass or carry, which lane), drawn on the pitch. |
+| Build-up patterns | Match page, **Build-up** tab, and the PDF | Passing networks by phase (own third, middle third, final third); forward metres by passing against carrying; progressive passes and carries; build-ups from the own third and how far they got; final-third and box entries by lane and by pass or carry, drawn on the pitch. |
+| Drawing on the video | **Draw** on the match video and in the clip player | Pause, then draw arrows, dashed runs, lines, zones, areas, player rings, spotlights, free pen and text in five colours. Drawings are saved at their moment; the video can stop at each one, the server renders each as a picture, and the playlist video shows them. |
+| Opponent scouting | **Scouting** page | Pick a team and the analysed matches it played (teams are matched by the names you give them on each match). One report: habits with the numbers behind each, how to play against them, numbers by match with the median, where they lose the ball, where their press is beaten and how they attack, all turned so they attack left to right. PDF download. |
+
+How the measures are defined:
+
+- **Block:** sampled 5 times a second while the opponent has the ball. Back line = mean depth of
+  the 4 deepest outfielders, front line = the 2 most advanced. High block when the back line is
+  40 m or more from the team's own goal, low under 25 m.
+- **Under pressure:** an opponent is on the ball and the nearest defender is within 5 m of it.
+- **PPDA:** opponent passes in their own 60% of the pitch, divided by the team's interceptions
+  and duels won there. Lower means more pressing.
+- **Won back:** time from losing the ball in play to having it again, if that happens before
+  the ball goes dead. Losses in the last 10 s of a clip are left out of the percentages.
+- **Pressed possession / press broken:** an opponent possession that starts in its own half with
+  the ball under pressure in its first 4 s. It is broken when the ball then gets 20 m further
+  and into the pressing team's half; the pass or carry that took it there is where.
+- **Thirds and lanes:** thirds are 35 m bands from the team's own goal line; lanes are thirds of
+  the width, left and right as the attacking team sees them.
+- **Build-up:** a possession that starts in the team's own third. It "starts long" when its first
+  pass travels 30 m or more.
+- **Scouting habits** are plain rules over the median of the matches (for example "Defends in a
+  high block" when the median back line is 40 m or more), each shown with its evidence. One
+  match is a sample, and the report says so.
+
+Limits: the ball has no height, so a ball over the press and a pass along the ground look alike;
+pressure is distance only, not body shape or speed of approach; build-up and pressing rest on
+passes inferred from who is nearest the ball, so they share the trust ratings above.
+
+Tags, comments, your own clips, playlists and drawings live in the database, keyed by match and
+clip id, so they survive running the analysis again. **Matches analysed before the coach tools**
+show an "Update the analysis" button: it reruns only the analysis and the PDF from the tracking
+already saved (`POST /api/matches/{id}/reanalyse`), a minute or two instead of a full run.
+
 ## API
 
 | Method | Path | |
@@ -226,6 +272,16 @@ What video alone cannot give:
 | POST | `/api/matches/{id}/process` | start the analysis |
 | GET | `/api/matches/{id}/analysis` | the full `match.json` |
 | GET | `/api/matches/{id}/files/{name}` | `annotated.mp4`, `report.pdf`, `pitch.csv` and the other outputs |
+| POST | `/api/matches/{id}/reanalyse` | rerun only the analysis and the PDF from the saved tracking |
+| GET, POST | `/api/matches/{id}/clips` | the clip library (clips, types, your tags); mark your own clip |
+| PUT, DELETE | `/api/matches/{id}/clips/{clip_id}` | save tags and a comment; delete your clip or clear the note |
+| GET, POST | `/api/playlists` | list, create |
+| GET, PATCH, DELETE | `/api/playlists/{id}` | one playlist: rename, reorder, notes, delete |
+| POST, GET | `/api/playlists/{id}/export`, `/export.mp4`, `/export.csv` | make the playlist video, download it, the clip list |
+| GET, POST | `/api/matches/{id}/drawings` | drawings on the match video |
+| PATCH, DELETE | `/api/matches/{id}/drawings/{did}` | edit or delete one; `.png` renders it on its frame |
+| GET | `/api/scouting/teams` | team names across analysed matches, with their matches |
+| GET | `/api/scouting/report?matches=3:0,5:1` | scouting report (match id : side); `report.pdf` for the PDF |
 
 The match table is also the job queue (`SKIP LOCKED` on PostgreSQL). `tactiq serve` runs a
 worker thread inside the server; with `TACTIQ_WORKER=external`, `tactiq worker` runs in its own
@@ -295,6 +351,15 @@ Everything so far ran on synthetic data with known ground truth. `pytest` runs 4
   the right team, the ball is found in 92% of frames, and possession comes out at 42.6% against
   a true 36.0%.
 - **API:** upload, calibration checks, background processing, the analysis, the PDF and deletion.
+- **Coach tools** (`tests/test_coach.py`, 18 tests): the simulation's designed change (one team
+  defends 8 m higher after the break) shows in the pressing block height; pressing, PPDA,
+  regains and press-broken counts agree with each other; build-up entries are found on a hand-made
+  ball path (final third, then box, by a carry, centre lane); clips have unique ids and windows
+  inside the video; scouting medians, turned positions and the PDF; drawings are cleaned and
+  drawn; the playlist video comes out at the right length with title cards and a drawing still;
+  clip notes, own clips, playlists, drawings, scouting and the analysis update through the API.
+  Not tested: how well pressing and build-up match a human analyst on real footage, and the
+  dashboard pages in a browser.
 
 Not tested yet:
 
@@ -326,10 +391,11 @@ Not tested yet:
 ```
 src/tactiq/
   vision/      detectors, tracking, teams, calibration, overlays
-  tactics/     metrics, passing, shape, actions (possessions, shots and the nine measures)
-  analysis/    match (orchestration), events, insights, writer
-  report/      figures and PDF
-  api/         FastAPI app, database and job queue, worker
+  tactics/     metrics, passing, shape, actions (possessions, shots and the nine measures),
+               pressing (block, pressure, PPDA, regains, press broken), buildup (phases, entries)
+  analysis/    match (orchestration), events, insights, writer, clips, scouting
+  report/      figures and PDF, drawing (telestration pictures), playlist_video (MP4 export)
+  api/         FastAPI app, database and job queue, worker, coach (clips, playlists, drawings, scouting)
   synthetic.py simulated matches, rendered video, YOLO datasets
   pipeline.py  video -> tracking -> analysis -> PDF
   cli.py       the `tactiq` command
