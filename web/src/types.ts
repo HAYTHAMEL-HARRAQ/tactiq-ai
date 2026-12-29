@@ -141,6 +141,7 @@ export type MatchEvent = {
 };
 
 export type Analysis = {
+  numbers?: { numbers: Record<string, number>; spans?: Record<string, [number, number]>; reused?: number[] };
   source: { detector: string | null; frames: number; fps: number; ball_seen_pct: number | null; note: string | null;
     calibration: { mean_reprojection_error_m?: number | null } | null };
   teams: Record<TeamKey, { name: string; kit: string | null; attacks: string }>;
@@ -351,7 +352,7 @@ export type Drawing = { id: number; match_id: number; t: number; title: string; 
 
 export type VideoTracks = {
   video_fps: number; fps: number; width: number; height: number;
-  tracks: { id: number; team: number; role: string }[];
+  tracks: { id: number; n?: number | null; team: number; role: string }[];
   frames: (number | null)[][];
   speed: { shown: boolean; why: string | null; calibration_error_m: number | null; rule: string };
 };

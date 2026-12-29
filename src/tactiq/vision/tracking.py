@@ -146,7 +146,7 @@ def _write_plain(frame, out: Path, fps: float, sink, stacked_sink, stack: bool, 
 
 
 def _render_videos(source, out: Path, fps: float, draws: dict, final: dict, keepers: set, referees: set, votes, last: int,
-                   minimap: bool, stack: bool) -> int:
+                   minimap: bool, stack: bool, numbers: dict | None = None) -> int:
     """Write annotated.mp4 (and match-view.mp4 with the 2D pitch under it) from a second read of
     the clip, with each track in its final team: a goalkeeper in the team whose goal he guards,
     grey only for a referee or a track never read as either kit. Returns the player boxes drawn and how many were grey."""
@@ -188,13 +188,14 @@ def _render_videos(source, out: Path, fps: float, draws: dict, final: dict, keep
                 sink.__enter__()
             shown = sv.Detections(xyxy=xyxy.reshape(-1, 4), class_id=team, tracker_id=tids)
             canvas = ellipse.annotate(frame.copy(), shown)
-            canvas = label.annotate(canvas, shown, labels=[("GK " if int(t) in keepers else "REF " if int(t) in referees else "#") + str(int(t) % 100000) for t in tids])
+            num = (lambda t: str(numbers.get(int(t), int(t) % 100))) if numbers else (lambda t: str(int(t) % 100000))  # noqa: E731
+            canvas = label.annotate(canvas, shown, labels=[("GK " if int(t) in keepers else "REF " if int(t) in referees else "#") + num(t) for t in tids])
             if ball_box is not None:
                 canvas = triangle.annotate(canvas, sv.Detections(xyxy=ball_box.reshape(1, 4), class_id=np.zeros(1, int)))
             on_pitch = team if len(feet_m) else np.empty(0, int)
             if stack:
                 panel = pitch_panel(canvas.shape[1], feet_m, on_pitch,
-                                    ids=[int(t) % 100000 for t in tids] if len(feet_m) else [], ball=ball_m, trail=trail)
+                                    ids=[int(num(t)) if num(t).isdigit() else 0 for t in tids] if len(feet_m) else [], ball=ball_m, trail=trail)
                 stacked_sink.write_frame(np.vstack([canvas, panel]))
             elif minimap:
                 canvas = draw_minimap(canvas, feet_m, on_pitch, ball_m)
@@ -513,9 +514,15 @@ def track(
             pos["team"] = pos["track_id"].map(final).fillna(2).astype(int)
             final.update(assign_goalkeepers(pos, keepers))
         keeper_set = set(keepers)
-        n_vid, grey_final = _render_videos(source, out, fps, draws, final, keeper_set,
-                                           {t for t, r in role.items() if r == "referee"}, votes, n, minimap and pitch is not None,
-                               minimap and pitch is not None and cfg.stacked)
+        from ..analysis.numbers import assign as assign_numbers
+
+        refs = {t for t, r in role.items() if r == "referee"}
+        spans: dict = {}
+        for fr, tid, *_ in rows:  # the same numbers the dashboard gives (analysis/numbers.py)
+            a, b = spans.get(int(tid), (fr, fr))
+            spans[int(tid)] = (min(a, fr), max(b, fr))
+        n_vid, grey_final = _render_videos(source, out, fps, draws, final, keeper_set, refs, votes, n, minimap and pitch is not None,
+                                           minimap and pitch is not None and cfg.stacked, assign_numbers(spans, fps, refs))
         grey_final_pct = round(100 * grey_final / max(n_vid, 1), 1)
     else:
         grey_final_pct = None

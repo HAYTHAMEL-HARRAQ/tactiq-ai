@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { num } from "./numbers";
 import type { Actions, MatchEvent, NetNode, Network, TeamKey } from "./types";
 
 const L = 105;
@@ -99,7 +100,7 @@ export const PassNetwork = ({ net, team, name }: { net: Network; team: TeamKey; 
   const maxT = Math.max(1, ...net.nodes.map((n) => n.touches));
   const nodeTip = (n: NetNode) => (
     <>
-      <b>Track {n.id}</b><br />
+      <b>Player #{num(n.id)}</b><br />
       {n.passes_made} passes made, {n.passes_received} received<br />
       {Math.round(n.share_of_passes * 100)}% of the team's passes
     </>
@@ -116,7 +117,7 @@ export const PassNetwork = ({ net, team, name }: { net: Network; team: TeamKey; 
               <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={teamVar(team)} strokeOpacity={0.55}
                 strokeWidth={0.3 + (1.6 * e.passes) / maxP} strokeLinecap="round" />
               <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="transparent" strokeWidth={3}
-                onMouseMove={(ev) => t.show(ev, <>Tracks {e.a} and {e.b}: {e.passes} passes</>)} onMouseLeave={t.hide} />
+                onMouseMove={(ev) => t.show(ev, <>#{num(e.a)} and #{num(e.b)}: {e.passes} passes</>)} onMouseLeave={t.hide} />
             </g>
           );
         })}
@@ -142,7 +143,7 @@ export const AveragePositions = ({ pos, names }: { pos: Record<TeamKey, Avg[]>; 
       <Pitch label="Average positions of both teams">
         {(["0", "1"] as TeamKey[]).map((k) =>
           pos[k].map((p) => (
-            <g key={`${k}-${p.id}`} onMouseMove={(e) => t.show(e, <>{names[Number(k) as 0 | 1]}, track {p.id}<br />seen in {p.frames} frames</>)} onMouseLeave={t.hide}>
+            <g key={`${k}-${p.id}`} onMouseMove={(e) => t.show(e, <>{names[Number(k) as 0 | 1]}, #{num(p.id)}<br />seen in {p.frames} frames</>)} onMouseLeave={t.hide}>
               <circle cx={p.x} cy={p.y} r={1.6} fill={teamVar(k)} stroke="var(--pitch)" strokeWidth={0.4} />
               <circle cx={p.x} cy={p.y} r={3.5} fill="transparent" />
             </g>
@@ -252,20 +253,20 @@ export const ActionsPitch = ({ acts, team, name }: { acts: Actions; team: TeamKe
     <div className="chart" ref={t.ref}>
       <Pitch label={`${name}: drives, shots and recoveries`}>
         {acts.recoveries.filter((r) => r.team === tm).map((r, i) => (
-          <g key={`r${i}`} onMouseMove={(e) => t.show(e, <><b>Recovery {clock(r.t)}</b>, track {r.track_id}<br />{r.opponents_ahead} opponents and {r.team_mates_ahead} team-mates ahead of the ball<br />{r.advantageous ? "Advantageous" : "Not advantageous"}</>)} onMouseLeave={t.hide}>
+          <g key={`r${i}`} onMouseMove={(e) => t.show(e, <><b>Recovery {clock(r.t)}</b>, #{num(r.track_id)}<br />{r.opponents_ahead} opponents and {r.team_mates_ahead} team-mates ahead of the ball<br />{r.advantageous ? "Advantageous" : "Not advantageous"}</>)} onMouseLeave={t.hide}>
             <circle cx={r.x} cy={r.y} r={1.1} fill={r.advantageous ? c : "var(--pitch)"} stroke={c} strokeWidth={0.45} />
             <circle cx={r.x} cy={r.y} r={3} fill="transparent" />
           </g>
         ))}
         {acts.drives.filter((d) => d.team === tm).map((d, i) => (
-          <g key={`d${i}`} onMouseMove={(e) => t.show(e, <><b>Drive {clock(d.t)}</b>, track {d.track_id}<br />past {d.opponents_passed} opponents ({d.defenders_passed} defenders)<br />{d.avg_speed_kmh} km/h average, {d.peak_speed_kmh} peak</>)} onMouseLeave={t.hide}>
+          <g key={`d${i}`} onMouseMove={(e) => t.show(e, <><b>Drive {clock(d.t)}</b>, #{num(d.track_id)}<br />past {d.opponents_passed} opponents ({d.defenders_passed} defenders)<br />{d.avg_speed_kmh} km/h average, {d.peak_speed_kmh} peak</>)} onMouseLeave={t.hide}>
             <line x1={d.x0} y1={d.y0} x2={d.x1} y2={d.y1} stroke={c} strokeWidth={0.7} strokeLinecap="round" />
             <polygon points={arrow(d.x0, d.y0, d.x1, d.y1)} fill={c} />
             <line x1={d.x0} y1={d.y0} x2={d.x1} y2={d.y1} stroke="transparent" strokeWidth={4} />
           </g>
         ))}
         {acts.shots.filter((s) => s.team === tm).map((s, i) => (
-          <g key={`s${i}`} onMouseMove={(e) => t.show(e, <><b>Shot {clock(s.t)}</b>{s.track_id != null && <>, track {s.track_id}</>}<br />{s.outcome}</>)} onMouseLeave={t.hide}>
+          <g key={`s${i}`} onMouseMove={(e) => t.show(e, <><b>Shot {clock(s.t)}</b>{s.track_id != null && <>, #{num(s.track_id)}</>}<br />{s.outcome}</>)} onMouseLeave={t.hide}>
             <polygon points={diamond(s.x, s.y, 1.8)} stroke="var(--text-primary)" strokeWidth={0.4}
               fill={s.outcome === "goal" ? "var(--text-primary)" : s.outcome === "saved" ? c : "var(--pitch)"} />
             <circle cx={s.x} cy={s.y} r={3.5} fill="transparent" />

@@ -65,6 +65,12 @@ def pitch(ax, title: str | None = None):
     return ax
 
 
+def _num(m: dict, tid) -> str:
+    from ..analysis.numbers import display
+
+    return display(m.get("numbers"), tid)
+
+
 def _png(fig) -> bytes:
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=160, bbox_inches="tight", facecolor="white")
@@ -103,7 +109,7 @@ def networks(m: dict) -> bytes:
         for n in nodes.values():
             s = 40 + 25 * n["touches"]
             ax.scatter(n["x"], n["y"], s=s, color=cols[i], edgecolor="white", lw=1, zorder=3)
-            ax.text(n["x"], n["y"], str(n["id"]), ha="center", va="center", fontsize=6, color="white", zorder=4)
+            ax.text(n["x"], n["y"], _num(m, n["id"]), ha="center", va="center", fontsize=6, color="white", zorder=4)
     return _png(fig)
 
 
@@ -114,7 +120,7 @@ def average_positions(m: dict) -> bytes:
     for i, t in enumerate(("0", "1")):
         for p in m.get("average_positions", {}).get(t, []):
             ax.scatter(p["x"], p["y"], s=110, color=cols[i], edgecolor="white", lw=1, zorder=3)
-            ax.text(p["x"], p["y"], str(p["id"]), ha="center", va="center", fontsize=6, color="white", zorder=4)
+            ax.text(p["x"], p["y"], _num(m, p["id"]), ha="center", va="center", fontsize=6, color="white", zorder=4)
     return _png(fig)
 
 

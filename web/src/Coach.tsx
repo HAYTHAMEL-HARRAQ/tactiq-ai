@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { num, spanOf } from "./numbers";
 import { PassNetwork, Pitch } from "./charts";
 import type { Analysis, BuildTeam, PhaseKey, PlayerPerf, PressTeam, TeamKey } from "./types";
 
@@ -266,7 +267,7 @@ export const PlayersTab = ({ d, names }: { d: Analysis; names: [string, string] 
   const top = (k: keyof PlayerPerf) => [...rows].filter((r) => team === "all" || String(r.team) === team).sort((a, b) => ((b[k] ?? -1) as number) - ((a[k] ?? -1) as number))[0];
   const kpi = (k: keyof PlayerPerf, label: string, unit: string) => {
     const r = top(k);
-    return r ? <div className="kpi"><span>{label}</span><b>{fmt(r[k] as number, unit)}</b><small>#{r.track_id % 100000}, {names[r.team as 0 | 1]}</small></div> : null;
+    return r ? <div className="kpi"><span>{label}</span><b>{fmt(r[k] as number, unit)}</b><small>#{num(r.track_id)}, {names[r.team as 0 | 1]}</small></div> : null;
   };
   return (
     <div className="stack">
@@ -294,7 +295,7 @@ export const PlayersTab = ({ d, names }: { d: Analysis; names: [string, string] 
             <tbody>
               {list.map((r) => (
                 <tr key={r.track_id}>
-                  <td><span className="swatch" style={{ background: tv(r.team) }} />#{r.track_id % 100000}{r.keeper ? " (GK)" : ""}</td>
+                  <td><span className="swatch" style={{ background: tv(r.team) }} />#{num(r.track_id)}{r.keeper ? " (GK)" : ""}{spanOf(r.track_id) && <small className="muted" style={{ display: "block" }}>{spanOf(r.track_id)}</small>}</td>
                   {PCOLS.map((c) => {
                     const v = r[c.key] as number | null;
                     const unsure = c.key === "top_speed_kmh" && !r.top_speed_reliable;
@@ -305,7 +306,7 @@ export const PlayersTab = ({ d, names }: { d: Analysis; names: [string, string] 
             </tbody>
           </table>
         </div>
-        <p className="muted">Players are tracker ids, not shirt numbers: one player who leaves the picture and comes back can be two rows. Tracks shorter than 20 s are left out. Speeds and distances come from the pitch mapping, so they are estimates; a top speed in grey was measured over less than a minute. Passes, losses and recoveries come from who is nearest the ball.</p>
+        <p className="muted">Numbers are tracked players from 1 to 99, not shirt numbers: one player who leaves the picture or comes back after a camera cut is a new track with a new number. Two players in view at the same time never share a number; when a number was used again later in the match, its row shows when it was in use. Tracks shorter than 20 s are left out. Speeds and distances come from the pitch mapping, so they are estimates; a top speed in grey was measured over less than a minute. Passes, losses and recoveries come from who is nearest the ball.</p>
       </div>
     </div>
   );

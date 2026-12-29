@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { setNumbering } from "./numbers";
 import { api } from "./api";
 import { DetectPreview } from "./DetectPreview";
 import { PitchPreview } from "./PitchPreview";
@@ -40,7 +41,11 @@ export const MatchView = ({ id }: { id: number }) => {
         const r = await api.get(id);
         if (!alive) return;
         setRow(r);
-        if (r.status === "done") setData(await api.analysis(id));
+        if (r.status === "done") {
+          const a = await api.analysis(id);
+          setNumbering(a.numbers);
+          setData(a);
+        }
         else if (r.status === "queued" || r.status === "processing") timer = window.setTimeout(poll, 1500);
       } catch (e) {
         if (alive) setError((e as Error).message);

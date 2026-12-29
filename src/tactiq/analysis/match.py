@@ -19,6 +19,7 @@ from ..tactics import actions, buildup, metrics, passing, players, pressing, sha
 from ..vision.calibration import LENGTH, WIDTH
 from ..vision import overlay
 from . import clips as clips_mod
+from . import numbers as numbers_mod
 from . import events as events_mod
 from . import insights as insights_mod
 
@@ -317,6 +318,11 @@ def analyse(
     }
     result["clips"] = clips_mod.build(result["match"], fps, lo, hi)
     result["report"] = writer_mod.write(result, mode=writer)
+    # players are shown as numbers 1 to 99 (numbers.py); texts written with tracker ids say the numbers
+    nums = numbers_mod.for_folder(folder)
+    result = numbers_mod.relabel(result, nums["numbers"])
+    result["numbers"] = nums
+    result["numbers_applied"] = True
     result = clean(result)
     path = Path(out) if out else folder / "match.json"
     path.write_text(json.dumps(result, indent=1, default=_json_default, allow_nan=False))

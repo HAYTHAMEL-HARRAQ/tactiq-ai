@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { num } from "./numbers";
 import { api } from "./api";
 import { PlayerLabels, playersAt, useVideoTracks } from "./Labels";
 import type { Clip, CodeButton } from "./types";
@@ -140,7 +141,7 @@ export const TaggingTab = ({ id, names }: { id: number; names: [string, string] 
             <span>
               <span className="code-dot" style={{ background: colourOf.get(e.code ?? "") ?? "var(--faint)" }} />
               <b>{e.label}</b> <span className="swatch" style={{ background: teamColour(e.team) }} /><span className="muted">{e.team === 0 || e.team === 1 ? names[e.team] : "no team"}
-                {e.player != null ? ` · #${e.player % 100000}` : ""} · {(e.end - e.start).toFixed(1)} s</span>
+                {e.player != null ? ` · #${num(e.player)}` : ""} · {(e.end - e.start).toFixed(1)} s</span>
               {(e.tags.length > 0 || e.comment) && <span className="clip-tags">{e.tags.map((t) => <span key={t} className="tag">{t}</span>)}{e.comment && <span className="muted"> “{e.comment.slice(0, 60)}”</span>}</span>}
             </span>
           </button>
@@ -196,8 +197,8 @@ const EventEditor = ({ id, ev, names, buttons, video, seen, onChange, onDelete }
         </select>
         <select value={ev.player == null ? "" : String(ev.player)} onChange={(e) => save({ player: e.target.value === "" ? null : Number(e.target.value) })} aria-label="Player">
           <option value="">No player</option>
-          {ev.player != null && !players.some((p) => p.id === ev.player) && <option value={ev.player}>#{ev.player % 100000}</option>}
-          {players.map((p) => <option key={p.id} value={p.id}>#{p.id % 100000} (in the picture now)</option>)}
+          {ev.player != null && !players.some((p) => p.id === ev.player) && <option value={ev.player}>#{num(ev.player)}</option>}
+          {players.map((p) => <option key={p.id} value={p.id}>#{num(p.id)} (in the picture now)</option>)}
         </select>
       </div>
       <div className="row">

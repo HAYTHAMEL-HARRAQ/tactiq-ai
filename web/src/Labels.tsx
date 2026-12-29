@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
+import { num } from "./numbers";
 import { api } from "./api";
 import { useContentRect } from "./Draw";
 import type { VideoTracks } from "./types";
@@ -36,7 +37,7 @@ export const PlayerLabels = ({ video, seen, speed, only }: { video: RefObject<HT
         {seen.filter((s) => s.role !== "referee" && (!only || only.has(s.id))).map((s) => {
           const x = s.x * W;
           const y = (s.y - s.h) * H - 8;
-          const txt = `${s.id % 100000}${speed && s.v != null ? ` · ≈${Math.round(s.v)} km/h` : ""}`;
+          const txt = `${num(s.id)}${speed && s.v != null ? ` · ≈${Math.round(s.v)} km/h` : ""}`;
           const w = txt.length * 8.6 + 12;
           return (
             <g key={s.k}>

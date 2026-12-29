@@ -42,9 +42,12 @@ def _analysis(m: db.Match) -> dict | None:
     if not path.exists():
         return None
     try:
-        return json.loads(path.read_text())
+        data = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
+    from .app import with_numbers
+
+    return with_numbers(data, path.parent)
 
 
 def _video(match_id: int) -> Path | None:
@@ -106,6 +109,9 @@ def match_clips(match_id: int) -> dict:
         n = notes.get(c["id"])
         c["tags"] = (n.tags or []) if n else []
         c["comment"] = (n.comment or "") if n else ""
+    nums = ((a or {}).get("numbers") or {}).get("numbers") or {}
+    for c in clips:
+        c["numbers"] = [nums.get(str(p)) for p in c.get("players") or []]
     clips.sort(key=lambda c: (c["start"] or 0, c["type"]))
     return {
         "clips": clips,
@@ -242,9 +248,9 @@ def events_csv(match_id: int):
     w = csv.writer(buf)
     w.writerow(["start_s", "end_s", "moment_s", "group", "event", "team", "player", "half", "third", "x_m", "y_m", "tags", "comment", "detail"])
     for c in data["clips"]:
-        players = c.get("players") or []
+        shown = [n for n in c.get("numbers") or [] if n is not None]
         w.writerow([c["start"], c["end"], c.get("t"), c.get("group"), c.get("label"), names.get(c.get("team"), ""),
-                    players[0] if players else "", c.get("half") or "", c.get("third") or "", c.get("x") if c.get("x") is not None else "",
+                    f"#{shown[0]}" if shown else "", c.get("half") or "", c.get("third") or "", c.get("x") if c.get("x") is not None else "",
                     c.get("y") if c.get("y") is not None else "", "; ".join(c.get("tags") or []), c.get("comment") or "", c.get("text") or ""])  # fmt: skip
     return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="tactiq-{match_id}-events.csv"'})
 

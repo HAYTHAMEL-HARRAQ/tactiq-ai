@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { num } from "./numbers";
 import { api } from "./api";
 import { Pitch } from "./charts";
 import { DrawingOverlay, DrawLayer } from "./Draw";
@@ -300,7 +301,7 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
   const pickedGot = pickedTrack ? match.passes.filter((p) => p.to_id === pickedTrack.id && p.complete).length : 0;
 
   const big = run && pickedTrack
-    ? { value: `${Math.round(run.dist)} m`, label: `#${pickedTrack.id} so far${run.kmh != null ? `, ${run.kmh.toFixed(1)} km/h now` : ""}` }
+    ? { value: `${Math.round(run.dist)} m`, label: `#${num(pickedTrack.id)} so far${run.kmh != null ? `, ${run.kmh.toFixed(1)} km/h now` : ""}` }
     : fresh?.length_m != null
       ? { value: `${fresh.length_m.toFixed(1)} m`, label: `${fresh.kind} length` }
       : null;
@@ -388,7 +389,7 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
                     <g key={d.k} onClick={() => { setPicked(sel ? null : d.k); setSide("Player"); }} style={{ cursor: "pointer" }}>
                       <circle cx={d.x} cy={d.y} r={4} fill="transparent" />
                       <circle cx={d.x} cy={d.y} r={sel ? 1.9 : 1.45} fill={colour(tr.team)} stroke={sel ? "#fff" : "rgba(0,0,0,0.55)"} strokeWidth={sel ? 0.5 : 0.3} />
-                      <text x={d.x} y={d.y + 0.75} fontSize={1.6} textAnchor="middle" fill="#fff" style={{ fontWeight: 700, pointerEvents: "none" }}>{tr.id}</text>
+                      <text x={d.x} y={d.y + 0.75} fontSize={1.6} textAnchor="middle" fill="#fff" style={{ fontWeight: 700, pointerEvents: "none" }}>{num(tr.id)}</text>
                     </g>
                   );
                 })}
@@ -407,7 +408,7 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
             </div>
             {!noView && (layers.lines || layers.carrier || layers.lanes) && tac.carrier && (
               <div className="tac-readout">
-                {layers.carrier && <span><b>#{live.tracks[tac.carrier.k]?.id}</b> on the ball{carrierKmh != null ? ` · ${carrierKmh.toFixed(0)} km/h` : ""}{tac.nearestDefender != null ? ` · nearest defender ${tac.nearestDefender.toFixed(1)} m` : ""}</span>}
+                {layers.carrier && <span><b>#{num(live.tracks[tac.carrier.k]?.id)}</b> on the ball{carrierKmh != null ? ` · ${carrierKmh.toFixed(0)} km/h` : ""}{tac.nearestDefender != null ? ` · nearest defender ${tac.nearestDefender.toFixed(1)} m` : ""}</span>}
                 {layers.lines && (tac.blockWidth != null || tac.lineGap != null) && <span>Block width {tac.blockWidth != null ? `${tac.blockWidth.toFixed(0)} m` : "–"} · gap between lines {tac.lineGap != null ? `${tac.lineGap.toFixed(0)} m` : "–"}</span>}
                 {layers.lanes && tac.lanes.length > 0 && <span>{tac.lanes.filter((l) => l.open).length} of {tac.lanes.length} passes open</span>}
               </div>
@@ -481,7 +482,7 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
           pickedTrack ? (
             <>
               <div className="card-head">
-                <h2><span className="swatch" style={{ background: colour(pickedTrack.team) }} />Track #{pickedTrack.id}</h2>
+                <h2><span className="swatch" style={{ background: colour(pickedTrack.team) }} />Player #{num(pickedTrack.id)}</h2>
                 <button className="btn small" onClick={() => setPicked(null)}>Clear</button>
               </div>
               <p className="muted">{pickedTrack.team === 0 || pickedTrack.team === 1 ? names[pickedTrack.team] : "No team (referee or unsure)"}{pickedRun ? ` · ${(pickedRun.seconds / 60).toFixed(1)} min tracked` : ""}</p>

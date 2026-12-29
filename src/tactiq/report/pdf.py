@@ -132,7 +132,7 @@ def build(m: dict, path: str | Path) -> Path:
     story.append(_img(figures.heatmaps(m), 175))
     story.append(P("Passing networks", "h2"))
     story.append(P("Circles sit at each player's average touch position and grow with touches; lines thicken with "
-                   "the passes between two players. Numbers are tracker ids, not shirt numbers.", "small"))
+                   "the passes between two players. Numbers are tracked players (1 to 99), not shirt numbers.", "small"))
     story.append(_img(figures.networks(m), 175))
     story.append(_img(figures.average_positions(m), 120))
 

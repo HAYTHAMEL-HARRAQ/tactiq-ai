@@ -32,7 +32,7 @@ import pandas as pd
 MAX_CAL_ERROR_M = 1.5
 MIN_STRETCH_S = 1.5
 EDGE_S = 0.4
-VERSION = 2  # 2: an empty moment for every step with nobody tracked (close-ups, replays)
+VERSION = 3  # 2: an empty moment for every step with nobody tracked; 3: display numbers
 
 
 def _video_size(folder: Path, mot: pd.DataFrame) -> tuple[int, int]:
@@ -107,10 +107,13 @@ def build(folder: str | Path, out_fps: float = 10.0) -> dict:
     m = m[m["track_id"].isin(seen[seen >= fps / 2].index)]  # drop flickers
     ids = sorted(int(t) for t in m["track_id"].unique())
     index = {t: i for i, t in enumerate(ids)}
+    from .numbers import for_folder
+
+    shown = for_folder(folder)["numbers"]
     tracks = []
     for t in ids:
         tm = team_of.get(t, -1)
-        tracks.append({"id": t, "team": int(tm) if tm in (0, 1) else -1, "role": str(role_of.get(t, "player"))})
+        tracks.append({"id": t, "n": shown.get(str(t)), "team": int(tm) if tm in (0, 1) else -1, "role": str(role_of.get(t, "player"))})
     frames = []
     shown = 0
     by = dict(tuple(m.groupby("frame")))

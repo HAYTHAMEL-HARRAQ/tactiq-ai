@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type RefObject } from "react";
+import { num } from "./numbers";
 import { api } from "./api";
 import { nearestPlayer, type Seen } from "./Labels";
 import type { Drawing, DrawShape, ShapeKind } from "./types";
@@ -184,7 +185,7 @@ export const DrawLayer = ({ video, matchId, t, clipId, onClose, onSaved, seen }:
     if (tool.kind === "text") { setTyping({ p, text: "" }); return; }
     if (tool.kind === "label") {
       const who = seen ? nearestPlayer(seen, p, aspect) : null;
-      if (who) setShapes((s) => [...s, { kind: "label", points: [[who.x, who.y]], color, text: `#${who.id % 100000}`, track: who.id, speed: true }]);
+      if (who) setShapes((s) => [...s, { kind: "label", points: [[who.x, who.y]], color, text: `#${num(who.id)}`, track: who.id, speed: true }]);
       else setTyping({ p, text: "" });
       return;
     }

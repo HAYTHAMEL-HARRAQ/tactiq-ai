@@ -461,7 +461,21 @@ def analysis(match_id: int):
     path = _run_folder(_get(match_id)) / "match.json"
     if not path.exists():
         raise HTTPException(404, "not analysed yet")
-    return JSONResponse(json.loads(path.read_text()))
+    return JSONResponse(with_numbers(json.loads(path.read_text()), path.parent))
+
+
+def with_numbers(data: dict, run: Path) -> dict:
+    """An analysis saved before players had display numbers gets them now, from its tracking
+    files, with its texts rewritten to the numbers (see analysis/numbers.py)."""
+    from ..analysis import numbers
+
+    if data.get("numbers_applied"):
+        return data
+    nums = numbers.for_folder(run)
+    data = numbers.relabel(data, nums["numbers"])
+    data["numbers"] = nums
+    data["numbers_applied"] = True
+    return data
 
 
 _SOUND: dict = {}
