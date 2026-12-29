@@ -32,7 +32,7 @@ TYPES: dict[str, tuple[str, str, float, float]] = {
     "high_intensity_run": ("High-intensity run", "Physical", 1.0, 1.0),
     "high_impact": ("High-impact action", "Attack", 1.0, 2.0),
 }
-GROUPS = ["Attack", "Build-up", "Transitions", "Defending", "Physical", "Mine"]
+GROUPS = ["Coded", "Attack", "Build-up", "Transitions", "Defending", "Physical", "Mine"]
 MAX_CLIP_S = 30.0
 
 
@@ -149,13 +149,19 @@ def build(match: dict, fps: float, first_frame: int, last_frame: int, attacks_ri
 
 
 def type_list(clips: list[dict]) -> list[dict]:
-    """Clip types in display order, with how many of each."""
+    """Clip types in display order, with how many of each. Events coded live are typed
+    `code:<button>` and grouped as "Coded"; other clips you mark are "mine"."""
     counts: dict[str, int] = {}
     for c in clips:
         counts[c["type"]] = counts.get(c["type"], 0) + 1
-    order = list(TYPES) + ["mine"]
-    return [
-        {"type": k, "label": TYPES[k][0] if k in TYPES else "Marked by you", "group": TYPES[k][1] if k in TYPES else "Mine", "count": counts[k]}
-        for k in order
-        if k in counts
-    ]
+    codes = sorted((k for k in counts if k.startswith("code:")), key=str.lower)
+    order = codes + list(TYPES) + ["mine"]
+
+    def describe(k: str) -> tuple[str, str]:
+        if k in TYPES:
+            return TYPES[k][0], TYPES[k][1]
+        if k.startswith("code:"):
+            return k[5:], "Coded"
+        return "Marked by you", "Mine"
+
+    return [{"type": k, "label": describe(k)[0], "group": describe(k)[1], "count": counts[k]} for k in order if k in counts]

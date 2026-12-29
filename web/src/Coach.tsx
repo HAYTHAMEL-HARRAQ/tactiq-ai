@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PassNetwork, Pitch } from "./charts";
-import type { Analysis, BuildTeam, PhaseKey, PressTeam, TeamKey } from "./types";
+import type { Analysis, BuildTeam, PhaseKey, PlayerPerf, PressTeam, TeamKey } from "./types";
 
 const KEYS: TeamKey[] = ["0", "1"];
 const tv = (t: number | string) => `var(--team-${t})`;
@@ -226,5 +226,87 @@ export const BuildUpTab = ({ d, names }: { d: Analysis; names: [string, string] 
 };
 
 const NeedsUpdate = ({ what }: { what: string }) => (
-  <div className="card"><p className="muted" style={{ margin: 0 }}>This match was analysed before {what} existed. Press “Update the analysis” in the Clips tab, or above, to add it from the tracking it already has.</p></div>
+  <div className="card"><p className="muted" style={{ margin: 0 }}>This match was analysed before {what} existed. Press “Update the analysis” above to add it from the tracking it already has.</p></div>
 );
+
+type PCol = { key: keyof PlayerPerf; label: string; digits?: number; help?: string };
+const PCOLS: PCol[] = [
+  { key: "minutes", label: "Min", digits: 1, help: "minutes this track was on the pitch" },
+  { key: "distance_m", label: "Dist (m)" },
+  { key: "m_per_min", label: "m/min" },
+  { key: "hsr_m", label: "HSR (m)", help: "metres above 19.8 km/h" },
+  { key: "sprints", label: "Sprints", help: "1 s or more above 25.2 km/h" },
+  { key: "top_speed_kmh", label: "Top ≈ km/h", digits: 1, help: "an estimate from the pitch mapping" },
+  { key: "touches", label: "Touches" },
+  { key: "passes", label: "Passes" },
+  { key: "pass_pct", label: "Pass %" },
+  { key: "progressive_passes", label: "Prog." , help: "progressive passes, 10 m or more toward goal" },
+  { key: "received", label: "Received" },
+  { key: "ball_losses", label: "Lost", help: "passes intercepted and duels lost" },
+  { key: "interceptions", label: "Int." },
+  { key: "recoveries", label: "Recov." },
+  { key: "high_intensity_runs", label: "HI runs", help: "runs above 28 km/h for 10 m or more" },
+  { key: "drives", label: "Drives" },
+  { key: "shots", label: "Shots" },
+];
+
+/** Every tracked player in one table: running, on the ball and off it. */
+export const PlayersTab = ({ d, names }: { d: Analysis; names: [string, string] }) => {
+  const rows = d.match.players;
+  const [team, setTeam] = useState<"all" | "0" | "1">("all");
+  const [sort, setSort] = useState<keyof PlayerPerf>("distance_m");
+  const [desc, setDesc] = useState(true);
+  if (!rows) return <NeedsUpdate what="the per-player table" />;
+  const list = rows.filter((r) => team === "all" || String(r.team) === team).slice().sort((a, b) => {
+    const x = (a[sort] ?? -1) as number;
+    const y = (b[sort] ?? -1) as number;
+    return desc ? y - x : x - y;
+  });
+  const by = (k: keyof PlayerPerf) => { if (k === sort) setDesc(!desc); else { setSort(k); setDesc(true); } };
+  const top = (k: keyof PlayerPerf) => [...rows].filter((r) => team === "all" || String(r.team) === team).sort((a, b) => ((b[k] ?? -1) as number) - ((a[k] ?? -1) as number))[0];
+  const kpi = (k: keyof PlayerPerf, label: string, unit: string) => {
+    const r = top(k);
+    return r ? <div className="kpi"><span>{label}</span><b>{fmt(r[k] as number, unit)}</b><small>#{r.track_id % 100000}, {names[r.team as 0 | 1]}</small></div> : null;
+  };
+  return (
+    <div className="stack">
+      <div className="kpis" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
+        {kpi("distance_m", "Most distance", " m")}
+        {kpi("sprints", "Most sprints", "")}
+        {kpi("passes_completed", "Most passes completed", "")}
+        {kpi("recoveries", "Most recoveries", "")}
+      </div>
+      <div className="card">
+        <div className="card-head">
+          <h2>Players</h2>
+          <select value={team} onChange={(e) => setTeam(e.target.value as typeof team)} aria-label="Team">
+            <option value="all">Both teams</option><option value="0">{names[0]}</option><option value="1">{names[1]}</option>
+          </select>
+        </div>
+        <div className="table-scroll">
+          <table className="perf">
+            <thead>
+              <tr>
+                <th>Player</th>
+                {PCOLS.map((c) => <th key={c.key} title={c.help} style={{ textAlign: "right", cursor: "pointer" }} onClick={() => by(c.key)} aria-sort={sort === c.key ? (desc ? "descending" : "ascending") : undefined}>{c.label}{sort === c.key ? (desc ? " ↓" : " ↑") : ""}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((r) => (
+                <tr key={r.track_id}>
+                  <td><span className="swatch" style={{ background: tv(r.team) }} />#{r.track_id % 100000}{r.keeper ? " (GK)" : ""}</td>
+                  {PCOLS.map((c) => {
+                    const v = r[c.key] as number | null;
+                    const unsure = c.key === "top_speed_kmh" && !r.top_speed_reliable;
+                    return <td key={c.key} className="mono" style={{ textAlign: "right", opacity: unsure ? 0.55 : 1 }} title={unsure ? "followed for under a minute: a rough estimate" : undefined}>{fmt(v, "", c.digits ?? 0)}</td>;
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted">Players are tracker ids, not shirt numbers: one player who leaves the picture and comes back can be two rows. Tracks shorter than 20 s are left out. Speeds and distances come from the pitch mapping, so they are estimates; a top speed in grey was measured over less than a minute. Passes, losses and recoveries come from who is nearest the ball.</p>
+      </div>
+    </div>
+  );
+};

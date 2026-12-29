@@ -1,4 +1,4 @@
-import type { Analysis, Clip, ClipsResponse, Drawing, DrawShape, Playlist, PlaylistItem, ScoutReport, ScoutTeam, Competition, CompetitionDetail, FbTeam, FootballDataStatus, MatchRow, PlayerProfile, StatsSources, StatSummary, TeamDetail, TeamProfile } from "./types";
+import type { Analysis, Clip, CodeButton, VideoTracks, ClipsResponse, Drawing, DrawShape, Playlist, PlaylistItem, ScoutReport, ScoutTeam, Competition, CompetitionDetail, FbTeam, FootballDataStatus, MatchRow, PlayerProfile, StatsSources, StatSummary, TeamDetail, TeamProfile } from "./types";
 
 // Where the API lives. Empty when the dashboard is served by the API itself (the Space, or
 // `tactiq serve`); the Space's address when the dashboard is hosted elsewhere, such as Vercel.
@@ -62,8 +62,14 @@ export const api = {
   clips: (id: number) => fetch(`${BASE}/api/matches/${id}/clips`).then(json<ClipsResponse>),
   saveNote: (id: number, clipId: string, body: { tags?: string[]; comment?: string }) =>
     send<{ id: string; tags: string[]; comment: string }>(`/api/matches/${id}/clips/${encodeURIComponent(clipId)}`, "PUT", body),
-  addClip: (id: number, body: { start: number; end: number; label: string; team?: number | null; tags?: string[] }) =>
+  addClip: (id: number, body: { start: number; end: number; label: string; team?: number | null; tags?: string[]; code?: string; player?: number | null }) =>
     send<Clip>(`/api/matches/${id}/clips`, "POST", body),
+  editClip: (id: number, clipId: string, body: Partial<{ start: number; end: number; label: string; team: number | null; player: number | null; code: string; tags: string[]; comment: string }>) =>
+    send<Clip>(`/api/matches/${id}/clips/${encodeURIComponent(clipId)}`, "PATCH", body),
+  eventsCsv: (id: number) => `${BASE}/api/matches/${id}/events.csv`,
+  codeWindow: () => fetch(BASE + "/api/code-window").then(json<{ buttons: CodeButton[] }>),
+  saveCodeWindow: (buttons: CodeButton[]) => send<{ buttons: CodeButton[] }>("/api/code-window", "PUT", { buttons }),
+  videoTracks: (id: number) => fetch(`${BASE}/api/matches/${id}/video-tracks`).then(json<VideoTracks>),
   deleteClip: (id: number, clipId: string) => fetch(`${BASE}/api/matches/${id}/clips/${encodeURIComponent(clipId)}`, { method: "DELETE" }),
   playlists: () => fetch(BASE + "/api/playlists").then(json<Playlist[]>),
   playlist: (pid: number) => fetch(`${BASE}/api/playlists/${pid}`).then(json<Playlist>),
@@ -74,7 +80,7 @@ export const api = {
   playlistVideo: (pid: number) => `${BASE}/api/playlists/${pid}/export.mp4`,
   playlistCsv: (pid: number) => `${BASE}/api/playlists/${pid}/export.csv`,
   drawings: (id: number) => fetch(`${BASE}/api/matches/${id}/drawings`).then(json<Drawing[]>),
-  addDrawing: (id: number, body: { t: number; title: string; shapes: DrawShape[]; clip_id?: string | null }) =>
+  addDrawing: (id: number, body: { t: number; title: string; shapes: DrawShape[]; clip_id?: string | null; hold_s?: number | null }) =>
     send<Drawing>(`/api/matches/${id}/drawings`, "POST", body),
   editDrawing: (id: number, did: number, body: { title?: string; shapes?: DrawShape[] }) => send<Drawing>(`/api/matches/${id}/drawings/${did}`, "PATCH", body),
   deleteDrawing: (id: number, did: number) => fetch(`${BASE}/api/matches/${id}/drawings/${did}`, { method: "DELETE" }),

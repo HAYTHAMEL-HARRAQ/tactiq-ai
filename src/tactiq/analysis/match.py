@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..tactics import actions, buildup, metrics, passing, pressing, shape
+from ..tactics import actions, buildup, metrics, passing, players, pressing, shape
 from ..vision.calibration import LENGTH, WIDTH
 from ..vision import overlay
 from . import clips as clips_mod
@@ -185,6 +185,7 @@ def segment(
         t0 = origin if origin is not None else int(pos["frame"].min())
         out["pressing"] = pressing.analyse(kin, b, spells, ps, act["_poss"], act["_owner"], fps, to_right, t0)
         out["buildup"] = buildup.analyse(b, spells, ps, act["_poss"], fps, to_right, t0, act["_shots"])
+        out["players"] = players.table(phys, spells, ps, out["actions"], keepers)
     out["shape"] = shape.shape_by_phase(kin, owner, to_right, fps)
     for t in (0, 1):
         teams[str(t)]["shape"] = out["shape"][str(t)]

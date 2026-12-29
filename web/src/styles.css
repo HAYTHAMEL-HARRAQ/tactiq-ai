@@ -548,3 +548,23 @@ textarea:focus { border-color: var(--accent); outline: none; }
 @media (max-width: 860px) {
   .clips-layout, .playlists-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* live event coding */
+.tag-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: var(--s4); align-items: start; }
+.code-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: var(--s2); }
+.code-btn { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 10px 8px; min-height: 64px; text-align: left;
+  background: var(--bg-2); color: var(--text); border: 1px solid var(--line-strong); border-left-width: 4px; border-radius: 8px; cursor: pointer; font: inherit; }
+.code-btn:hover { background: var(--panel-2); }
+.code-btn:active { transform: translateY(1px); }
+.code-btn small { color: var(--muted); font-size: var(--t-xs); }
+.code-btn kbd { position: absolute; right: 8px; top: 8px; }
+.code-btn.running { box-shadow: 0 0 0 2px var(--live); animation: code-pulse 1.2s ease-in-out infinite; }
+@keyframes code-pulse { 50% { box-shadow: 0 0 0 4px rgba(255, 92, 92, 0.35); } }
+.code-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
+kbd { font-family: var(--f-mono); font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; color: var(--muted); background: var(--panel); }
+.code-timeline { position: relative; height: 22px; margin: 8px 12px 12px; background: var(--bg-2); border-radius: 4px; cursor: pointer; }
+.code-timeline span { position: absolute; top: 3px; bottom: 3px; border-radius: 2px; opacity: 0.85; min-width: 3px; }
+.code-timeline i { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff; }
+table.perf th, table.perf td { white-space: nowrap; padding-left: 8px; padding-right: 8px; }
+@media (prefers-reduced-motion: reduce) { .code-btn.running { animation: none; } }
+@media (max-width: 1100px) { .tag-layout { grid-template-columns: minmax(0, 1fr); } }

@@ -74,11 +74,14 @@ def _notes(match_id: int) -> list[db.ClipNote]:
 
 
 def _custom(n: db.ClipNote) -> dict:
+    coded = bool(n.code)
     return {
         "id": n.clip_id,
-        "type": "mine",
-        "label": n.label or "Marked by you",
-        "group": "Mine",
+        "type": f"code:{n.code}" if coded else "mine",
+        "label": n.label or n.code or "Marked by you",
+        "group": "Coded" if coded else "Mine",
+        "code": n.code,
+        "player": n.player,
         "team": n.team,
         "frame": None,
         "t": n.start,
@@ -89,7 +92,7 @@ def _custom(n: db.ClipNote) -> dict:
         "y": None,
         "half": None,
         "third": None,
-        "players": [],
+        "players": [n.player] if n.player is not None else [],
     }
 
 
@@ -168,22 +171,162 @@ class CustomIn(BaseModel):
     team: int | None = None
     tags: list[str] | None = None
     comment: str | None = Field(default=None, max_length=4000)
+    code: str | None = Field(default=None, max_length=80)
+    player: int | None = None
 
 
 @router.post("/matches/{match_id}/clips", status_code=201)
 def add_clip(match_id: int, body: CustomIn):
     _match(match_id)
-    if body.end <= body.start or body.end - body.start > 120:
-        raise HTTPException(400, "a clip ends after it starts and lasts 2 minutes at most")
+    if body.end <= body.start or body.end - body.start > 600:
+        raise HTTPException(400, "a clip ends after it starts and lasts 10 minutes at most")
+    code = " ".join((body.code or "").split())[:80] or None
     with db.session() as s, s.begin():
         n = db.ClipNote(match_id=match_id, clip_id="pending", custom=True, start=round(body.start, 2), end=round(body.end, 2),
-                        label=body.label.strip() or "Marked by you", team=body.team if body.team in (0, 1) else None,
-                        tags=_clean_tags(body.tags), comment=(body.comment or "").strip())  # fmt: skip
+                        label=body.label.strip() or code or "Marked by you", team=body.team if body.team in (0, 1) else None,
+                        tags=_clean_tags(body.tags), comment=(body.comment or "").strip(), code=code, player=body.player)  # fmt: skip
         s.add(n)
         s.flush()
-        n.clip_id = f"mine-{n.id}"
+        n.clip_id = f"{'code' if code else 'mine'}-{n.id}"
         clip = {**_custom(n), "tags": n.tags or [], "comment": n.comment or ""}
     return clip
+
+
+class ClipEdit(BaseModel):
+    start: float | None = Field(default=None, ge=0)
+    end: float | None = Field(default=None, gt=0)
+    label: str | None = Field(default=None, max_length=200)
+    team: int | None = None
+    player: int | None = None
+    code: str | None = Field(default=None, max_length=80)
+    tags: list[str] | None = None
+    comment: str | None = Field(default=None, max_length=4000)
+
+
+@router.patch("/matches/{match_id}/clips/{clip_id}")
+def edit_clip(match_id: int, clip_id: str, body: ClipEdit):
+    """Edit an event you coded or a clip you marked: times, name, team, player, tags, comment."""
+    fields = body.model_dump(exclude_unset=True)
+    with db.session() as s, s.begin():
+        n = s.scalars(select(db.ClipNote).where(db.ClipNote.match_id == match_id, db.ClipNote.clip_id == clip_id)).first()
+        if n is None or not n.custom:
+            raise HTTPException(404, "no such clip of yours (clips from the analysis take tags and comments only)")
+        start = fields.get("start", n.start)
+        end = fields.get("end", n.end)
+        if start is None or end is None or end <= start or end - start > 600:
+            raise HTTPException(400, "a clip ends after it starts and lasts 10 minutes at most")
+        n.start, n.end = round(start, 2), round(end, 2)
+        if "label" in fields and fields["label"] is not None:
+            n.label = fields["label"].strip() or n.label
+        if "team" in fields:
+            n.team = fields["team"] if fields["team"] in (0, 1) else None
+        if "player" in fields:
+            n.player = fields["player"]
+        if "code" in fields and fields["code"]:
+            n.code = " ".join(fields["code"].split())[:80]
+        if "tags" in fields and fields["tags"] is not None:
+            n.tags = _clean_tags(fields["tags"])
+        if "comment" in fields and fields["comment"] is not None:
+            n.comment = fields["comment"].strip()
+        clip = {**_custom(n), "tags": n.tags or [], "comment": n.comment or ""}
+    return clip
+
+
+@router.get("/matches/{match_id}/events.csv")
+def events_csv(match_id: int):
+    """Every clip of the match, coded and found, with tags and comments, as a spreadsheet."""
+    m = _match(match_id)
+    data = match_clips(match_id)
+    names = {0: m.team0, 1: m.team1}
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["start_s", "end_s", "moment_s", "group", "event", "team", "player", "half", "third", "x_m", "y_m", "tags", "comment", "detail"])
+    for c in data["clips"]:
+        players = c.get("players") or []
+        w.writerow([c["start"], c["end"], c.get("t"), c.get("group"), c.get("label"), names.get(c.get("team"), ""),
+                    players[0] if players else "", c.get("half") or "", c.get("third") or "", c.get("x") if c.get("x") is not None else "",
+                    c.get("y") if c.get("y") is not None else "", "; ".join(c.get("tags") or []), c.get("comment") or "", c.get("text") or ""])  # fmt: skip
+    return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="tactiq-{match_id}-events.csv"'})
+
+
+# --------------------------------------------------------------------------- the code window
+
+DEFAULT_CODES = [
+    {"code": "Shot", "key": "s", "before": 6, "after": 3, "mode": "instant", "color": "#ffd43b"},
+    {"code": "Goal", "key": "g", "before": 10, "after": 5, "mode": "instant", "color": "#22d37f"},
+    {"code": "Ball lost", "key": "l", "before": 4, "after": 4, "mode": "instant", "color": "#ff5c5c"},
+    {"code": "Ball won", "key": "w", "before": 3, "after": 5, "mode": "instant", "color": "#4dabf7"},
+    {"code": "Press", "key": "p", "before": 3, "after": 5, "mode": "instant", "color": "#ff922b"},
+    {"code": "Counter", "key": "c", "before": 2, "after": 8, "mode": "instant", "color": "#cc5de8"},
+    {"code": "Cross", "key": "x", "before": 4, "after": 3, "mode": "instant", "color": "#94d82d"},
+    {"code": "Set piece", "key": "f", "before": 2, "after": 10, "mode": "instant", "color": "#adb5bd"},
+    {"code": "Foul", "key": "o", "before": 4, "after": 2, "mode": "instant", "color": "#f06595"},
+    {"code": "Possession", "key": "a", "before": 0, "after": 0, "mode": "span", "color": "#15aabf"},
+]
+
+
+def _clean_codes(codes) -> list[dict]:
+    out, keys = [], set()
+    for c in codes or []:
+        if not isinstance(c, dict):
+            continue
+        name = " ".join(str(c.get("code") or "").split())[:40]
+        if not name or name.lower() in {x["code"].lower() for x in out}:
+            continue
+        key = str(c.get("key") or "").lower()[:1]
+        if not key.isalnum() or key in keys or key in "012":
+            key = ""
+        keys.add(key)
+        try:
+            before = min(60.0, max(0.0, float(c.get("before", 4))))
+            after = min(60.0, max(0.0, float(c.get("after", 4))))
+        except (TypeError, ValueError):
+            before, after = 4.0, 4.0
+        color = str(c.get("color") or "#ffd43b")[:9]
+        out.append({"code": name, "key": key, "before": before, "after": after,
+                    "mode": "span" if c.get("mode") == "span" else "instant", "color": color})  # fmt: skip
+    return out[:40]
+
+
+@router.get("/code-window")
+def get_codes():
+    with db.session() as s:
+        row = s.get(db.Setting, "code_window")
+        return {"buttons": (row.value if row is not None and row.value else DEFAULT_CODES)}
+
+
+class CodesIn(BaseModel):
+    buttons: list[dict]
+
+
+@router.put("/code-window")
+def put_codes(body: CodesIn):
+    codes = _clean_codes(body.buttons)
+    if not codes:
+        raise HTTPException(400, "keep at least one button")
+    with db.session() as s, s.begin():
+        row = s.get(db.Setting, "code_window")
+        if row is None:
+            s.add(db.Setting(key="code_window", value=codes))
+        else:
+            row.value = codes
+    return {"buttons": codes}
+
+
+# --------------------------------------------------------------------------- players in the picture
+
+
+@router.get("/matches/{match_id}/video-tracks")
+def video_tracks(match_id: int):
+    """Where each tracked player is in the video picture, with speed estimates: player labels,
+    speed labels and drawings that follow a player."""
+    from ..analysis import video_tracks as vt
+
+    m = _match(match_id)
+    run = m.folder() / "run"
+    if not (run / "tracks.txt").exists():
+        raise HTTPException(404, "this match has no tracking yet")
+    return vt.cached(run)
 
 
 @router.delete("/matches/{match_id}/clips/{clip_id}", status_code=204)
@@ -385,6 +528,7 @@ def download_export(pid: int):
 
 
 class DrawingIn(BaseModel):
+    hold_s: float | None = Field(default=None, ge=0, le=30)
     t: float | None = Field(default=None, ge=0)
     title: str | None = Field(default=None, max_length=200)
     shapes: list[dict] | None = None
@@ -406,7 +550,8 @@ def add_drawing(match_id: int, body: DrawingIn):
     if body.t is None or not shapes:
         raise HTTPException(400, "a drawing needs a time and at least one shape")
     with db.session() as s, s.begin():
-        d = db.Drawing(match_id=match_id, t=round(body.t, 3), title=(body.title or "").strip(), shapes=shapes, clip_id=body.clip_id)
+        d = db.Drawing(match_id=match_id, t=round(body.t, 3), title=(body.title or "").strip(), shapes=shapes, clip_id=body.clip_id,
+                       hold_s=body.hold_s or None)  # fmt: skip
         s.add(d)
         s.flush()
         out = d.public()
@@ -430,6 +575,8 @@ def edit_drawing(match_id: int, did: int, body: DrawingIn):
             d.shapes = shapes
         if body.t is not None:
             d.t = round(body.t, 3)
+        if "hold_s" in body.model_fields_set:
+            d.hold_s = body.hold_s or None
         out = d.public()
     return out
 

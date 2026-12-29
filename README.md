@@ -221,11 +221,14 @@ Five tools built on top of the analysis, for team analysis and the team meeting.
 
 | Tool | Where | What it does |
 |---|---|---|
+| Live event coding | Match page, **Tagging** tab | A code window of buttons, each with a keyboard key, its own lead and lag (seconds kept before and after) and a colour. Press one while the video plays and the event is saved for the team picked with 1 or 2; "start / stop" buttons record a stretch, such as a possession. Edit any coded event (name, team, player, start and end, tags, comment), see them on a timeline under the video, and export every event of the match as CSV. The buttons are shared by every match; edit them in the tab. Coded events appear in the Clips tab under "Coded" and go into playlists like any clip. Keys: space plays or pauses, the arrows move 2 s, comma and full stop step one frame. |
+| Player and speed labels | **Labels** and **Speed ≈** on the match video, the code window | Each tracked player's number over their head, moving with them, and a speed estimate where the pitch mapping supports one (see below). |
+| Per-player performance | Match page, **Players** tab | One row per tracked player: minutes, distance, metres per minute, high-speed running, sprints, top speed (estimate), touches, passes and completion, progressive passes, passes received, balls lost, interceptions, recoveries, high-intensity runs, drives, shots. Sortable, with the leaders on top. |
 | Clip library | Match page, **Clips** tab | Every moment of a type, back to back: balls lost (filter by own half or the opponent's), won back within 5 s, beat the press, build-ups from the back, final-third and box entries, shots, goals, recoveries, interceptions, drives, progressive passes and carries, counter-attacks, high-intensity runs. Tag clips, add comments, mark your own clip at any moment, add clips to playlists. |
 | Playlists | **Clips & playlists** page | Clips from any matches in your order, with a note on each. Play them in the browser, download the list as CSV, or **make one video**: an MP4 with a title card before each clip and a 4-second still on every drawing made inside a clip (1280x720, no sound; 20 minutes at most). |
 | Pressing and defensive block | Match page, **Pressing** tab, and the PDF | Block height (back, midfield and front lines from the team's own goal, high/mid/low share), length, width and the gaps between lines, by where the ball is; opponent touches under pressure; PPDA; balls lost and how fast they were won back; pressed possessions and where the press was broken (pass or carry, which lane), drawn on the pitch. |
 | Build-up patterns | Match page, **Build-up** tab, and the PDF | Passing networks by phase (own third, middle third, final third); forward metres by passing against carrying; progressive passes and carries; build-ups from the own third and how far they got; final-third and box entries by lane and by pass or carry, drawn on the pitch. |
-| Drawing on the video | **Draw** on the match video and in the clip player | Pause, then draw arrows, dashed runs, lines, zones, areas, player rings, spotlights, free pen and text in five colours. Drawings are saved at their moment; the video can stop at each one, the server renders each as a picture, and the playlist video shows them. |
+| Drawing on the video | **Draw** on the match video and in the clip player | Pause, then draw arrows, dashed runs, lines, zones, areas, player rings, spotlights, player labels, free pen and text in five colours. Click a player with Player, Spotlight or Label and the shape is tied to them: when the drawing is set to show for 3, 5 or 8 s while playing, rings, spotlights and labels follow the player as the video moves, and a label shows their live speed estimate. Otherwise the video stops at the drawing. The server renders each drawing as a picture, and the playlist video shows them. |
 | Opponent scouting | **Scouting** page | Pick a team and the analysed matches it played (teams are matched by the names you give them on each match). One report: habits with the numbers behind each, how to play against them, numbers by match with the median, where they lose the ball, where their press is beaten and how they attack, all turned so they attack left to right. PDF download. |
 
 How the measures are defined:
@@ -248,6 +251,16 @@ How the measures are defined:
 - **Scouting habits** are plain rules over the median of the matches (for example "Defends in a
   high block" when the median back line is 40 m or more), each shown with its evidence. One
   match is a sample, and the report says so.
+
+- **Speed labels:** from the pitch-mapped positions, smoothed over about half a second. A label
+  shows a speed only in wide camera shots, after 1.5 s of unbroken mapping (and not in the 0.4 s
+  at either end of it), under the 12 m/s glitch cap, and only when the calibration's mean
+  reprojection error is 1.5 m or less; otherwise the label shows the player alone and the page
+  says why. On a simulated match with perfect tracking the label was within 0.4 km/h of the true
+  speed (median; 1.3 km/h at the 90th percentile); real footage adds detection and mapping error
+  that has not been measured. Speeds are shown with "≈" as estimates.
+- **Per-player table:** players are tracker ids, not shirt numbers, and tracks under 20 s are left
+  out. A top speed measured over less than a minute is shown in grey.
 
 Limits: the ball has no height, so a ball over the press and a pass along the ground look alike;
 pressure is distance only, not body shape or speed of approach; build-up and pressing rest on
@@ -280,6 +293,10 @@ already saved (`POST /api/matches/{id}/reanalyse`), a minute or two instead of a
 | POST, GET | `/api/playlists/{id}/export`, `/export.mp4`, `/export.csv` | make the playlist video, download it, the clip list |
 | GET, POST | `/api/matches/{id}/drawings` | drawings on the match video |
 | PATCH, DELETE | `/api/matches/{id}/drawings/{did}` | edit or delete one; `.png` renders it on its frame |
+| PATCH | `/api/matches/{id}/clips/{clip_id}` | edit a coded event or your own clip (times, name, team, player, tags, comment) |
+| GET | `/api/matches/{id}/events.csv` | every event of the match, coded and found, as CSV |
+| GET, PUT | `/api/code-window` | the code window's buttons |
+| GET | `/api/matches/{id}/video-tracks` | players in the picture with speed estimates, for labels and moving drawings |
 | GET | `/api/scouting/teams` | team names across analysed matches, with their matches |
 | GET | `/api/scouting/report?matches=3:0,5:1` | scouting report (match id : side); `report.pdf` for the PDF |
 
@@ -358,8 +375,12 @@ Everything so far ran on synthetic data with known ground truth. `pytest` runs 4
   inside the video; scouting medians, turned positions and the PDF; drawings are cleaned and
   drawn; the playlist video comes out at the right length with title cards and a drawing still;
   clip notes, own clips, playlists, drawings, scouting and the analysis update through the API.
-  Not tested: how well pressing and build-up match a human analyst on real footage, and the
-  dashboard pages in a browser.
+  `tests/test_tagging.py` (9 tests): player positions in the picture and speed labels against
+  the simulation's truth, no speeds with a loose mapping or outside wide shots, the per-player
+  table, the code window, coded events, editing and the events CSV, drawings tied to a player,
+  and upgrading an older database.
+  Not tested: how well pressing, build-up and speed labels match a human analyst or GPS on real
+  footage, and the dashboard pages in a browser.
 
 Not tested yet:
 
@@ -392,10 +413,10 @@ Not tested yet:
 src/tactiq/
   vision/      detectors, tracking, teams, calibration, overlays
   tactics/     metrics, passing, shape, actions (possessions, shots and the nine measures),
-               pressing (block, pressure, PPDA, regains, press broken), buildup (phases, entries)
-  analysis/    match (orchestration), events, insights, writer, clips, scouting
+               pressing (block, pressure, PPDA, regains, press broken), buildup (phases, entries), players
+  analysis/    match (orchestration), events, insights, writer, clips, scouting, video_tracks (labels)
   report/      figures and PDF, drawing (telestration pictures), playlist_video (MP4 export)
-  api/         FastAPI app, database and job queue, worker, coach (clips, playlists, drawings, scouting)
+  api/         FastAPI app, database and job queue, worker, coach (clips, coding, playlists, drawings, scouting)
   synthetic.py simulated matches, rendered video, YOLO datasets
   pipeline.py  video -> tracking -> analysis -> PDF
   cli.py       the `tactiq` command

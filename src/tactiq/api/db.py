@@ -102,7 +102,20 @@ class ClipNote(Base):
     end: Mapped[float | None] = mapped_column(Float, nullable=True)
     label: Mapped[str | None] = mapped_column(String(200), nullable=True)
     team: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # an event coded live from the code window: the button's name, and the player (track id)
+    code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    player: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class Setting(Base):
+    """Small shared settings, such as the code window's buttons."""
+
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 
@@ -143,6 +156,9 @@ class Drawing(Base):
     #   "color": "#rrggbb", "text": "..."}], x and y from 0 to 1 across the video frame
     shapes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     clip_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # None: the video stops at the drawing; a number: shown for that many seconds while it plays,
+    # with rings and labels tied to a player following them
+    hold_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
@@ -154,6 +170,7 @@ class Drawing(Base):
             "title": self.title,
             "shapes": self.shapes or [],
             "clip_id": self.clip_id,
+            "hold_s": self.hold_s,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -178,11 +195,14 @@ def _add_missing_columns(eng) -> None:
     """A database made by an older version gets the columns added since (all nullable)."""
     from sqlalchemy import inspect, text
 
-    have = {c["name"] for c in inspect(eng).get_columns("matches")}
+    insp = inspect(eng)
     with eng.begin() as c:
-        for col in Match.__table__.columns:
-            if col.name not in have and col.nullable:
-                c.execute(text(f"ALTER TABLE matches ADD COLUMN {col.name} {col.type.compile(eng.dialect)}"))
+        for table in Base.metadata.sorted_tables:
+            have = {col["name"] for col in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in have and col.nullable:
+                    q = eng.dialect.identifier_preparer.quote
+                    c.execute(text(f"ALTER TABLE {q(table.name)} ADD COLUMN {q(col.name)} {col.type.compile(eng.dialect)}"))
 
 
 def reset():

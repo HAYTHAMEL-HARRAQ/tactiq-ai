@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type RefObject } from "react";
 import { api } from "./api";
+import { nearestPlayer, type Seen } from "./Labels";
 import type { Drawing, DrawShape, ShapeKind } from "./types";
 
 /** Drawing on a paused frame of the match video (telestration). Shapes are saved with points
@@ -17,6 +18,7 @@ const TOOLS: Tool[] = [
   { id: "highlight", label: "Player", kind: "highlight", hint: "Click a player's feet; drag to make the ring bigger" },
   { id: "spot", label: "Spotlight", kind: "highlight", spot: true, hint: "Click a player to light them up and dim the rest" },
   { id: "pen", label: "Pen", kind: "pen", hint: "Draw freely" },
+  { id: "label", label: "Label", kind: "label", hint: "Click a player to tag them with their number and speed; it follows them while the video plays" },
   { id: "text", label: "Text", kind: "text", hint: "Click where the words go, type, then press Enter" },
 ];
 
@@ -50,9 +52,15 @@ export const useContentRect = (video: RefObject<HTMLVideoElement | null>) => {
 const W = 1000;
 
 /** The shapes as SVG, in a viewBox W wide and as tall as the picture's shape. */
-export const ShapesSvg = ({ shapes, aspect, live }: { shapes: DrawShape[]; aspect: number; live?: DrawShape | null }) => {
+export const ShapesSvg = ({ shapes, aspect, live, follow }: { shapes: DrawShape[]; aspect: number; live?: DrawShape | null; follow?: Map<number, Seen> | null }) => {
   const H = W * aspect;
-  const all = live ? [...shapes, live] : shapes;
+  // shapes tied to a player move with them; while following, a player out of the picture hides theirs
+  const placed = (live ? [...shapes, live] : shapes).flatMap((s) => {
+    if (s.track == null || !follow) return [s];
+    const p = follow.get(s.track);
+    return p ? [{ ...s, points: [[p.x, p.y] as [number, number]], _v: p.v }] : [];
+  });
+  const all = placed as (DrawShape & { _v?: number | null })[];
   const px = (p: [number, number]) => [p[0] * W, p[1] * H] as const;
   const spots = all.filter((s) => s.kind === "highlight" && s.spot);
   const id = useRef(`m${Math.random().toString(36).slice(2, 8)}`).current;
@@ -103,6 +111,20 @@ export const ShapesSvg = ({ shapes, aspect, live }: { shapes: DrawShape[]; aspec
             const r = (s.r ?? 0.03) * W;
             return <ellipse key={i} cx={a[0]} cy={a[1]} rx={r} ry={Math.max(3, r / 3)} fill="none" stroke={s.color} strokeWidth={th + 1} />;
           }
+          case "label": {
+            const r = 0.02 * W;
+            const words = `${s.text ?? ""}${s.speed && s._v != null ? ` · ≈${Math.round(s._v)} km/h` : ""}`;
+            const size = 24;
+            const wText = words.length * size * 0.56;
+            return (
+              <g key={i}>
+                <ellipse cx={a[0]} cy={a[1]} rx={r} ry={r / 3} fill="none" stroke={s.color} strokeWidth={th + 1} />
+                <line x1={a[0]} y1={a[1] - r / 3} x2={a[0]} y2={a[1] - 0.09 * H + 8} stroke={s.color} strokeWidth={2} />
+                <rect x={a[0] - 6 - r} y={a[1] - 0.09 * H - size} width={wText + 12} height={size + 10} fill="rgba(20,20,20,0.92)" stroke={s.color} strokeWidth={2} rx={4} />
+                <text x={a[0] - r} y={a[1] - 0.09 * H} fontSize={size} fill="#fff" style={{ fontWeight: 700, fontFamily: "Inter, sans-serif" }}>{words}</text>
+              </g>
+            );
+          }
           case "text": {
             const size = 26;
             const wText = (s.text ?? "").length * size * 0.56;
@@ -122,10 +144,11 @@ export const ShapesSvg = ({ shapes, aspect, live }: { shapes: DrawShape[]; aspec
 };
 
 /** The drawing layer over a paused video, with its toolbar. */
-export const DrawLayer = ({ video, matchId, t, clipId, onClose, onSaved }: {
+export const DrawLayer = ({ video, matchId, t, clipId, onClose, onSaved, seen }: {
   video: RefObject<HTMLVideoElement | null>; matchId: number; t: number; clipId?: string | null;
-  onClose: () => void; onSaved?: (d: Drawing) => void;
+  onClose: () => void; onSaved?: (d: Drawing) => void; seen?: Seen[];
 }) => {
+  const [hold, setHold] = useState<number>(0);
   const rect = useContentRect(video);
   const [tool, setTool] = useState<Tool>(TOOLS[0]!);
   const [color, setColor] = useState<string>(COLORS[0]!);
@@ -159,6 +182,19 @@ export const DrawLayer = ({ video, matchId, t, clipId, onClose, onSaved }: {
     if (saved) return;
     const p = at(e);
     if (tool.kind === "text") { setTyping({ p, text: "" }); return; }
+    if (tool.kind === "label") {
+      const who = seen ? nearestPlayer(seen, p, aspect) : null;
+      if (who) setShapes((s) => [...s, { kind: "label", points: [[who.x, who.y]], color, text: `#${who.id % 100000}`, track: who.id, speed: true }]);
+      else setTyping({ p, text: "" });
+      return;
+    }
+    if (tool.kind === "highlight" && seen) {
+      const who = nearestPlayer(seen, p, aspect);
+      if (who) {
+        setShapes((s) => [...s, { kind: "highlight", points: [[who.x, who.y]], color, r: Math.max(0.02, who.h * aspect * 0.45), spot: tool.spot, track: who.id }]);
+        return;
+      }
+    }
     (e.target as Element).setPointerCapture?.(e.pointerId);
     setLive({ kind: tool.kind, points: tool.kind === "highlight" ? [p] : [p, p], color, dashed: tool.dashed, spot: tool.spot, r: tool.kind === "highlight" ? 0.03 : undefined });
   };
@@ -183,7 +219,7 @@ export const DrawLayer = ({ video, matchId, t, clipId, onClose, onSaved }: {
     setBusy(true);
     setError(null);
     try {
-      const d = await api.addDrawing(matchId, { t, title: title.trim(), shapes, clip_id: clipId ?? null });
+      const d = await api.addDrawing(matchId, { t, title: title.trim(), shapes, clip_id: clipId ?? null, hold_s: hold || null });
       setSaved(d);
       onSaved?.(d);
     } catch (e) {
@@ -198,13 +234,13 @@ export const DrawLayer = ({ video, matchId, t, clipId, onClose, onSaved }: {
       {rect && (
         <div ref={box} className="draw-surface" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height, cursor: saved ? "default" : "crosshair" }}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-          <ShapesSvg shapes={shapes} aspect={aspect} live={live} />
+          <ShapesSvg shapes={shapes} aspect={aspect} live={live} follow={seen ? new Map(seen.map((p) => [p.id, p])) : null} />
           {typing && (
             <input autoFocus className="draw-text" style={{ left: `${typing.p[0] * 100}%`, top: `${typing.p[1] * 100}%` }} value={typing.text}
               placeholder="Type, then Enter" onPointerDown={(e) => e.stopPropagation()}
               onChange={(e) => setTyping({ ...typing, text: e.target.value })}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && typing.text.trim()) { setShapes((s) => [...s, { kind: "text", points: [typing.p], color, text: typing.text.trim() }]); setTyping(null); }
+                if (e.key === "Enter" && typing.text.trim()) { setShapes((s) => [...s, { kind: tool.kind === "label" ? "label" : "text", points: [typing.p], color, text: typing.text.trim() }]); setTyping(null); }
                 if (e.key === "Escape") setTyping(null);
               }} onBlur={() => setTyping(null)} />
           )}
@@ -235,6 +271,12 @@ export const DrawLayer = ({ video, matchId, t, clipId, onClose, onSaved }: {
             </div>
             <div className="row">
               <input type="text" value={title} maxLength={200} placeholder="Title, e.g. Close the gap to the 6" onChange={(e) => setTitle(e.target.value)} style={{ flex: 1, minWidth: 180 }} />
+              <select value={hold} onChange={(e) => setHold(Number(e.target.value))} aria-label="When the video plays" title="What happens when the video reaches this drawing">
+                <option value={0}>When played: stop here</option>
+                <option value={3}>Show for 3 s while playing</option>
+                <option value={5}>Show for 5 s while playing</option>
+                <option value={8}>Show for 8 s while playing</option>
+              </select>
               <button className="btn small" disabled={!shapes.length} onClick={() => setShapes((s) => s.slice(0, -1))}>Undo</button>
               <button className="btn small" disabled={!shapes.length} onClick={() => setShapes([])}>Clear</button>
               <button className="btn small" onClick={onClose}>Cancel</button>
@@ -251,14 +293,14 @@ export const DrawLayer = ({ video, matchId, t, clipId, onClose, onSaved }: {
 const clock = (s: number) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, "0")}`;
 
 /** A saved drawing shown over the video (read only). */
-export const DrawingOverlay = ({ video, drawing }: { video: RefObject<HTMLVideoElement | null>; drawing: Drawing }) => {
+export const DrawingOverlay = ({ video, drawing, follow }: { video: RefObject<HTMLVideoElement | null>; drawing: Drawing; follow?: Map<number, Seen> | null }) => {
   const rect = useContentRect(video);
   const v = video.current;
   const aspect = v && v.videoWidth ? v.videoHeight / v.videoWidth : 9 / 16;
   if (!rect) return null;
   return (
     <div className="draw-surface" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height, pointerEvents: "none" }}>
-      <ShapesSvg shapes={drawing.shapes} aspect={aspect} />
+      <ShapesSvg shapes={drawing.shapes} aspect={aspect} follow={follow} />
       {drawing.title && <span className="draw-title">{drawing.title}</span>}
     </div>
   );
@@ -273,7 +315,7 @@ export const DrawingList = ({ matchId, drawings, onShow, onDeleted, shown }: {
     <div>
       {drawings.map((d) => (
         <div key={d.id} className={`event${shown === d.id ? " active" : ""}`} style={{ gridTemplateColumns: "46px minmax(0,1fr) auto" }}>
-          <span>{clock(d.t)}</span>
+          <span>{clock(d.t)}{d.hold_s ? <small className="muted" style={{ display: "block" }}>{d.hold_s} s</small> : null}</span>
           <button className="linkish" onClick={() => onShow(d)}>{d.title || `Drawing ${d.id}`} <small className="muted">({d.shapes.length} shape{d.shapes.length !== 1 ? "s" : ""})</small></button>
           <span className="row" style={{ gap: 4 }}>
             <a className="btn small" href={api.drawingPng(matchId, d.id)} target="_blank" rel="noreferrer">Picture</a>

@@ -126,6 +126,7 @@ export type Segment = {
   actions?: Actions;
   pressing?: Pressing;
   buildup?: Buildup;
+  players?: PlayerPerf[];
 };
 
 export type Evidence = { measure: string; value: number | string; unit: string; context: string };
@@ -332,6 +333,8 @@ export type Clip = {
   comment: string;
   lane?: string;
   outcome?: string;
+  code?: string | null;
+  player?: number | null;
   advantageous?: boolean;
   regained_s?: number | null;
 };
@@ -342,9 +345,23 @@ export type PlaylistItem = { match_id: number; clip_id: string; start: number; e
 export type ExportState = { state: "none" | "working" | "ready" | "stale" | "failed"; progress?: number; error?: string; size_mb?: number };
 export type Playlist = { id: number; name: string; items: PlaylistItem[]; seconds: number; export: ExportState; updated_at: string | null };
 
-export type ShapeKind = "arrow" | "line" | "rect" | "ellipse" | "poly" | "highlight" | "pen" | "text";
-export type DrawShape = { kind: ShapeKind; points: [number, number][]; color: string; text?: string; dashed?: boolean; r?: number; spot?: boolean };
-export type Drawing = { id: number; match_id: number; t: number; title: string; shapes: DrawShape[]; clip_id: string | null };
+export type ShapeKind = "arrow" | "line" | "rect" | "ellipse" | "poly" | "highlight" | "pen" | "text" | "label";
+export type DrawShape = { kind: ShapeKind; points: [number, number][]; color: string; text?: string; dashed?: boolean; r?: number; spot?: boolean; track?: number; speed?: boolean };
+export type Drawing = { id: number; match_id: number; t: number; title: string; shapes: DrawShape[]; clip_id: string | null; hold_s: number | null };
+
+export type VideoTracks = {
+  video_fps: number; fps: number; width: number; height: number;
+  tracks: { id: number; team: number; role: string }[];
+  frames: (number | null)[][];
+  speed: { shown: boolean; why: string | null; calibration_error_m: number | null; rule: string };
+};
+export type CodeButton = { code: string; key: string; before: number; after: number; mode: "instant" | "span"; color: string };
+export type PlayerPerf = {
+  track_id: number; team: number; keeper: boolean; minutes: number; distance_m: number; m_per_min: number | null; hsr_m: number; sprint_m: number;
+  sprints: number; top_speed_kmh: number | null; top_speed_reliable: boolean; touches: number; passes: number; passes_completed: number;
+  pass_pct: number | null; progressive_passes: number; avg_pass_m: number | null; received: number; ball_losses: number; interceptions: number;
+  duels_won: number; recoveries: number; recoveries_advantageous: number; high_intensity_runs: number; drives: number; shots: number;
+};
 
 export type BlockDraw = { back_x: number; mid_x: number | null; front_x: number; y0: number; y1: number };
 export type PressTeam = {

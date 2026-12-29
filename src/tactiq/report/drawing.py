@@ -14,7 +14,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-KINDS = ("arrow", "line", "rect", "ellipse", "poly", "highlight", "pen", "text")
+KINDS = ("arrow", "line", "rect", "ellipse", "poly", "highlight", "pen", "text", "label")
 DEFAULT_COLOR = "#ffd43b"
 
 
@@ -43,14 +43,21 @@ def clean_shapes(shapes) -> list[dict]:
                 continue
             if math.isfinite(x) and math.isfinite(y):
                 pts.append([round(min(1.2, max(-0.2, x)), 4), round(min(1.2, max(-0.2, y)), 4)])
-        need = {"arrow": 2, "line": 2, "rect": 2, "ellipse": 2, "poly": 3, "highlight": 1, "pen": 2, "text": 1}[s["kind"]]
+        need = {"arrow": 2, "line": 2, "rect": 2, "ellipse": 2, "poly": 3, "highlight": 1, "pen": 2, "text": 1, "label": 1}[s["kind"]]
         if len(pts) < need:
             continue
         shape = {"kind": s["kind"], "points": pts, "color": str(s.get("color") or DEFAULT_COLOR)[:9]}
-        if s["kind"] == "text":
+        if s["kind"] in ("text", "label"):
             shape["text"] = str(s.get("text") or "")[:120]
             if not shape["text"].strip():
                 continue
+        if s.get("track") is not None:  # tied to a tracked player: follows them while the video plays
+            try:
+                shape["track"] = int(s["track"])
+            except (TypeError, ValueError):
+                pass
+        if s["kind"] == "label":
+            shape["speed"] = bool(s.get("speed"))
         if s.get("dashed"):
             shape["dashed"] = True
         if s["kind"] == "highlight":
@@ -145,6 +152,11 @@ def render(frame: np.ndarray, shapes: list[dict], title: str | None = None) -> n
             cv2.ellipse(img, (c[0], c[1]), (r, max(3, r // 3)), 0, 0, 360, col, th + 1, cv2.LINE_AA)
         elif k == "text":
             _label(img, s.get("text", ""), pts[0], col, w)
+        elif k == "label":  # a tag above a player's head: a ring at the feet, the words above
+            c = pts[0]
+            r = int(0.02 * w)
+            cv2.ellipse(img, c, (r, max(3, r // 3)), 0, 0, 360, col, th, cv2.LINE_AA)
+            _label(img, s.get("text", ""), (c[0] - r, c[1] - int(0.09 * h)), col, w)
     if title:
         _label(img, title, (int(0.02 * w), int(0.06 * h)), (255, 255, 255), w, box=(20, 20, 20))
     return img

@@ -5,11 +5,12 @@ import { PitchPreview } from "./PitchPreview";
 import { Icon } from "./Icons";
 import { LiveView } from "./LiveView";
 import { ClipsTab } from "./Clips";
-import { BuildUpTab, PressingTab } from "./Coach";
+import { BuildUpTab, PlayersTab, PressingTab } from "./Coach";
+import { TaggingTab } from "./Tagging";
 import { ActionsPitch, AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
 import type { ActionTeam, Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
 
-const TABS = ["Overview", "Clips", "Pressing", "Build-up", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
+const TABS = ["Overview", "Tagging", "Clips", "Players", "Pressing", "Build-up", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
 type Tab = (typeof TABS)[number];
 const KEYS: TeamKey[] = ["0", "1"];
 
@@ -54,8 +55,8 @@ export const MatchView = ({ id }: { id: number }) => {
   if (row.status !== "done" || !data) return <Waiting row={row} onRow={setRow} />;
 
   const names: [string, string] = [row.teams[0] || data.teams["0"].name, row.teams[1] || data.teams["1"].name];
-  const tabs = TABS.filter((t) => (t !== "Video" && t !== "Clips") || row.kind === "video");
-  const coach = Boolean(data.match.pressing);
+  const tabs = TABS.filter((t) => !["Video", "Clips", "Tagging"].includes(t) || row.kind === "video");
+  const coach = Boolean(data.match.pressing && data.match.players);
   const live = data.live && data.live.frames.length > 0 ? data.live : null;
   const score = data.match.actions?.score;
   const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
@@ -96,7 +97,7 @@ export const MatchView = ({ id }: { id: number }) => {
       )}
       {!coach && (
         <div className="card row" style={{ justifyContent: "space-between", marginTop: 16 }}>
-          <p className="muted" style={{ margin: 0 }}>New for coaches: clips by event type, pressing and the defensive block, build-up patterns and scouting. This match was analysed before them; update it to add them. It reuses the tracking, so it takes a minute or two, not a full run.</p>
+          <p className="muted" style={{ margin: 0 }}>New for coaches: clips by event type, a per-player table, pressing and the defensive block, build-up patterns and scouting. This match was analysed before some of them; update it to add them. It reuses the tracking, so it takes a minute or two, not a full run.</p>
           <button className="btn primary" onClick={() => api.reanalyse(id).then(() => window.location.reload())}>Update the analysis</button>
         </div>
       )}
@@ -110,7 +111,9 @@ export const MatchView = ({ id }: { id: number }) => {
           <Overview d={data} names={names} />
         </>
       )}
+      {tab === "Tagging" && <TaggingTab id={id} names={names} />}
       {tab === "Clips" && <ClipsTab id={id} names={names} title={row.title} />}
+      {tab === "Players" && <PlayersTab d={data} names={names} />}
       {tab === "Pressing" && <PressingTab d={data} names={names} />}
       {tab === "Build-up" && <BuildUpTab d={data} names={names} />}
       {tab === "Positions" && <Positions d={data} names={names} />}

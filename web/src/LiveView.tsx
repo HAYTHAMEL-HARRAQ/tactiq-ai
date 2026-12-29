@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { Pitch } from "./charts";
 import { DrawingOverlay, DrawLayer } from "./Draw";
+import { PlayerLabels, playersAt, useVideoTracks } from "./Labels";
 import { Icon } from "./Icons";
 import { moment, OWN_RADIUS, type P } from "./tactics";
 import type { Drawing, Live, LiveEntry, Segment } from "./types";
@@ -109,6 +110,9 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
   const [drawing, setDrawing] = useState(false);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [stopAt, setStopAt] = useState(true);
+  const [labels, setLabels] = useState(false);
+  const [speedOn, setSpeedOn] = useState(true);
+  const vt = useVideoTracks(matchId, Boolean(video));
   useEffect(() => {
     if (matchId != null && video) api.drawings(matchId).then(setDrawings).catch(() => undefined);
   }, [matchId, video]);
@@ -153,7 +157,7 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
         const cur = v.currentTime;
         lastVideoT.current = cur;
         if (stopAt && cur > prev && cur - prev < 1) {
-          const hit = drawings.find((d) => d.t > prev && d.t <= cur);
+          const hit = drawings.find((d) => !d.hold_s && d.t > prev && d.t <= cur);
           if (hit) { v.pause(); v.currentTime = hit.t; }
         }
         setT(v.currentTime - offset);
@@ -301,7 +305,10 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
       : null;
 
   const videoT = t + offset;
-  const drawNow = drawings.find((d) => Math.abs(d.t - videoT) < 0.3) ?? null;
+  // a drawing that stops the video shows while paused on it; one with a time shows while playing
+  const drawNow = drawings.find((d) => d.hold_s ? videoT >= d.t - 0.05 && videoT <= d.t + d.hold_s : Math.abs(d.t - videoT) < 0.3) ?? null;
+  const seenNow = vt && (labels || drawNow?.shapes.some((x) => x.track != null) || drawing) ? playersAt(vt, videoT) : [];
+  const follow = seenNow.length ? new Map(seenNow.map((p) => [p.id, p])) : null;
 
   const T0 = match.teams["0"];
   const T1 = match.teams["1"];
@@ -315,6 +322,9 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
             <div className="live-head"><span><span className="dot" />Match video · tracking</span><span className="row" style={{ gap: 8 }}>{hasSound === false
                 ? <span className="muted" title="This match was analysed before videos kept their sound">No sound in this video: run it again to add it</span>
                 : <button className="btn small" onClick={soundToggle} aria-pressed={!muted}>{muted ? "Sound off" : "Sound on"}</button>}{matchId != null && <button className="btn small" onClick={() => { ref.current?.pause(); setDrawing(true); }} title="Pause and draw arrows, zones and player highlights on this frame">Draw</button>}
+                {vt && vt.frames.length > 0 && <button className={`btn small${labels ? " on" : ""}`} aria-pressed={labels} onClick={() => setLabels((x) => !x)} title="Player numbers over the video">Labels</button>}
+                {labels && vt?.speed.shown && <button className={`btn small${speedOn ? " on" : ""}`} aria-pressed={speedOn} onClick={() => setSpeedOn((x) => !x)} title={`Speed estimates: ${vt.speed.rule}`}>Speed ≈</button>}
+                {labels && vt && !vt.speed.shown && <span className="muted" title={vt.speed.why ?? ""}>No speeds: {vt.speed.why}</span>}
                 {drawings.length > 0 && <button className={`btn small${stopAt ? " on" : ""}`} aria-pressed={stopAt} onClick={() => setStopAt((x) => !x)} title="Pause the video at each saved drawing">Stop at drawings ({drawings.length})</button>}
                 <span className="mono">{clock(t)} / {clock(total)}</span></span></div>
             <div className="vwrap">
@@ -323,10 +333,11 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
                 onSeeked={(e) => { setT(e.currentTarget.currentTime - offset); lastVideoT.current = e.currentTarget.currentTime; }}
                 onTimeUpdate={(e) => { if (!playing) setT(e.currentTarget.currentTime - offset); }} />
               {drawing && matchId != null && (
-                <DrawLayer video={ref} matchId={matchId} t={ref.current?.currentTime ?? 0} onClose={() => setDrawing(false)}
+                <DrawLayer video={ref} matchId={matchId} t={ref.current?.currentTime ?? 0} onClose={() => setDrawing(false)} seen={seenNow}
                   onSaved={(d) => setDrawings((x) => [...x, d].sort((a, b) => a.t - b.t))} />
               )}
-              {!drawing && !playing && drawNow && <DrawingOverlay video={ref} drawing={drawNow} />}
+              {!drawing && labels && <PlayerLabels video={ref} seen={seenNow} speed={speedOn && Boolean(vt?.speed.shown)} />}
+              {!drawing && drawNow && (!playing || drawNow.hold_s) && <DrawingOverlay video={ref} drawing={drawNow} follow={follow} />}
             </div>
           </div>
         )}
