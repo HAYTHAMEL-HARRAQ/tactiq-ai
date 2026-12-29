@@ -195,6 +195,7 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
 
   const pos = t * live.fps;
   const { dots, ball } = at(live, pos);
+  const nowSeen = new Set(dots.map((d) => d.k)); // trails only for players on the pitch now: none across a cut
   const i0 = Math.floor(pos);
 
   const trail = useMemo(() => {
@@ -307,8 +308,10 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
   const videoT = t + offset;
   // a drawing that stops the video shows while paused on it; one with a time shows while playing
   const drawNow = drawings.find((d) => d.hold_s ? videoT >= d.t - 0.05 && videoT <= d.t + d.hold_s : Math.abs(d.t - videoT) < 0.3) ?? null;
-  const seenNow = vt && (labels || drawNow?.shapes.some((x) => x.track != null) || drawing) ? playersAt(vt, videoT) : [];
-  const follow = seenNow.length ? new Map(seenNow.map((p) => [p.id, p])) : null;
+  // no tactical view (close-up, replay, other camera): no labels and nothing following a player
+  const seenNow = vt && !noView && (labels || drawNow?.shapes.some((x) => x.track != null) || drawing) ? playersAt(vt, videoT) : [];
+  // a drawing shown while playing follows its players, and hides a player's shapes while they're not in view
+  const follow = drawNow?.hold_s && vt ? new Map(seenNow.map((p) => [p.id, p])) : null;
 
   const T0 = match.teams["0"];
   const T1 = match.teams["1"];
@@ -372,10 +375,10 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId }: { liv
                 {!noView && layers.carrier && tac.carrier && (
                   <circle cx={tac.carrier.x} cy={tac.carrier.y} r={2.6} fill="none" stroke="var(--gold)" strokeWidth={0.4} />
                 )}
-                {[...paths.entries()].map(([k, p]) => p.length > 1 && (
+                {!noView && [...paths.entries()].map(([k, p]) => p.length > 1 && nowSeen.has(k) && (
                   <polyline key={`p${k}`} points={p.map((q) => q.join(",")).join(" ")} fill="none" stroke={colour(live.tracks[k]?.team ?? -1)} strokeWidth={0.35} strokeOpacity={0.45} strokeLinecap="round" />
                 ))}
-                {trail.length > 1 && (
+                {!noView && ball && trail.length > 1 && (
                   <polyline points={trail.map((p) => p.join(",")).join(" ")} fill="none" stroke="var(--gold)" strokeWidth={0.45} strokeLinecap="round" opacity={0.9} />
                 )}
                 {dots.map((d) => {

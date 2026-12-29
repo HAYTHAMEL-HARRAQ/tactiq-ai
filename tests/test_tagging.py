@@ -186,3 +186,24 @@ def test_an_older_database_gets_the_new_columns(tmp_path, monkeypatch):
         assert {"code", "player"} <= cols
     finally:
         db.reset()
+
+
+def test_no_labels_during_a_close_up(sim, folder, tmp_path):
+    """A close-up in the middle: the tracker writes no boxes there. Every step still gets a
+    moment, an empty one, so no label from before the cut stays on screen."""
+    n = int(sim.positions["frame"].max())
+    a, b = n // 3, 2 * n // 3
+    shots = [{"start": 1, "end": a - 1, "kind": "wide"}, {"start": a, "end": b, "kind": "close"}, {"start": b + 1, "end": n, "kind": "wide"}]
+    d = _with_boxes(sim, folder, tmp_path / "f", shots=shots)
+    mot = pd.read_csv(d / "tracks.txt", header=None)
+    mot[~mot[0].between(a, b)].to_csv(d / "tracks.txt", header=False, index=False)  # as the tracker: nothing in the close-up
+    vt = video_tracks.build(d)
+    times = np.array([f[0] for f in vt["frames"]])
+    assert np.diff(times).max() <= 1 / vt["fps"] + 1e-6  # no gap anywhere: a moment every step
+    fps = sim.fps
+    inside = [f for f in vt["frames"] if a + 1 <= f[0] * fps + 1 <= b - 1]
+    before = [f for f in vt["frames"] if a - 10 <= f[0] * fps + 1 < a]
+    after = [f for f in vt["frames"] if b < f[0] * fps + 1 <= b + 10]
+    assert inside and all(len(f) == 1 for f in inside)
+    assert before and all(len(f) > 1 for f in before)
+    assert after and all(len(f) > 1 for f in after)  # labels come back at the next wide shot

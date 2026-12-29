@@ -32,7 +32,7 @@ import pandas as pd
 MAX_CAL_ERROR_M = 1.5
 MIN_STRETCH_S = 1.5
 EDGE_S = 0.4
-VERSION = 1
+VERSION = 2  # 2: an empty moment for every step with nobody tracked (close-ups, replays)
 
 
 def _video_size(folder: Path, mot: pd.DataFrame) -> tuple[int, int]:
@@ -96,10 +96,13 @@ def build(folder: str | Path, out_fps: float = 10.0) -> dict:
             k = kin[good]
             speed = {(int(f), int(t)): float(v) for f, t, v in zip(k["frame"], k["track_id"], k["speed"], strict=True)}
 
-    lo, hi = int(mot["frame"].min()), int(mot["frame"].max())
+    # every step of the whole video gets a moment, an empty one where nobody was tracked (a
+    # close-up, a replay, another camera, a wide shot with no pitch found), so the dashboard
+    # never carries a label from before a cut across it
     step = max(1, int(round(fps / out_fps)))
-    keep_frames = set(range(lo, hi + 1, step))
-    m = mot[mot["frame"].isin(keep_frames)]
+    last = max(int(mot["frame"].max()), int(summary.get("frames") or 0))
+    every = list(range(1, last + 1, step))
+    m = mot[mot["frame"].isin(set(every))]
     seen = mot.groupby("track_id").size()
     m = m[m["track_id"].isin(seen[seen >= fps / 2].index)]  # drop flickers
     ids = sorted(int(t) for t in m["track_id"].unique())
@@ -110,8 +113,13 @@ def build(folder: str | Path, out_fps: float = 10.0) -> dict:
         tracks.append({"id": t, "team": int(tm) if tm in (0, 1) else -1, "role": str(role_of.get(t, "player"))})
     frames = []
     shown = 0
-    for f, g in m.groupby("frame"):
+    by = dict(tuple(m.groupby("frame")))
+    for f in every:
         row: list = [round((int(f) - 1) / fps, 3)]
+        g = by.get(f)
+        if g is None:
+            frames.append(row)
+            continue
         for t, left, top, w, h in g[["track_id", "left", "top", "w", "h"]].itertuples(index=False):
             x = (left + w / 2) / width
             y = (top + h) / height
@@ -131,7 +139,8 @@ def build(folder: str | Path, out_fps: float = 10.0) -> dict:
         "height": height,
         "tracks": tracks,
         # each frame: [seconds into the video, then per player: track index, x, y (feet, 0-1),
-        # box height (0-1), speed in km/h or null]
+        # box height (0-1), speed in km/h or null]; a frame with no players is a moment with
+        # no tactical view, where nothing is drawn
         "frames": frames,
         "speed": {
             "shown": bool(speed_ok and shown),
