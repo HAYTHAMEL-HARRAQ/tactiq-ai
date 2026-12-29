@@ -81,9 +81,9 @@ on, so a finding can always be checked against the data.
    The page shows how far off the fit is in metres and flags a point that looks mislabelled.
    Clicked markings are used in place of the model when both exist.
 3. Start the analysis. Progress shows in the match list, and the result opens on the
-   **match view**: the video on top and the same moment on a 2D pitch underneath, in sync, with
+   **match view**: the video and the same moment on a 2D pitch side by side, in sync, with
    a dot per player in team colours and its track number, the ball and its path, a timeline
-   with every event, a running event log (passes with who to whom and how far, interceptions,
+   with one row per kind of event, a running event log (passes with who to whom and how far, interceptions,
    regains, counters, box entries) and, for a player you click, the distance run so far and
    the current speed. Nine more tabs follow: overview, positions (heatmaps, average positions,
    shape), passing networks, actions, halves, key events, a 2D replay, the video and the
@@ -380,7 +380,7 @@ Everything so far ran on synthetic data with known ground truth. `pytest` runs 4
   table, the code window, coded events, editing and the events CSV, drawings tied to a player,
   and upgrading an older database.
   Not tested: how well pressing, build-up and speed labels match a human analyst or GPS on real
-  footage, and the dashboard pages in a browser.
+  footage.
 
 Not tested yet:
 

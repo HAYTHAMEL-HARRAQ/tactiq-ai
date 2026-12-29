@@ -89,12 +89,12 @@ export const PlayerLabels = ({ video, seen, speed, only }: { video: RefObject<HT
         {seen.filter((s) => s.role !== "referee" && (!only || only.has(s.id))).map((s) => {
           const x = s.x * W;
           const y = (s.y - s.h) * H - 8;
-          const txt = `${s.id % 100000}${speed && s.v != null ? ` · ≈${Math.round(s.v)} km/h` : ""}`;
+          const txt = `${s.id % 100000}${speed && s.v != null ? `  ≈${Math.round(s.v)} km/h` : ""}`;
           const w = txt.length * 8.6 + 12;
           return (
             <g key={s.k}>
-              <rect x={x - w / 2} y={y - 18} width={w} height={20} rx={4} fill="rgba(10,15,26,0.82)" stroke={teamColour(s.team)} strokeWidth={1.5} />
-              <text x={x} y={y - 4} textAnchor="middle" fontSize={14} fill="#fff" style={{ fontWeight: 650, fontFamily: "Inter, sans-serif" }}>{txt}</text>
+              <rect x={x - w / 2} y={y - 18} width={w} height={20} rx={2} fill="rgba(24,36,45,0.88)" stroke={teamColour(s.team)} strokeWidth={1.5} />
+              <text x={x} y={y - 4} textAnchor="middle" fontSize={14} fill="#fff" style={{ fontWeight: 650, fontFamily: "Archivo, sans-serif" }}>{txt}</text>
             </g>
           );
         })}

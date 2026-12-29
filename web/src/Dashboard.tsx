@@ -4,11 +4,19 @@ import { Icon } from "./Icons";
 import type { MatchRow } from "./types";
 
 export const statusText = (m: MatchRow, auto: boolean) => {
-  if (m.status === "processing") return `${m.stage ?? "working"} ${Math.round(m.progress * 100)}%`;
+  if (m.status === "processing") {
+    const stage = m.stage ?? "working";
+    return `${stage[0]!.toUpperCase()}${stage.slice(1)}, ${Math.round(m.progress * 100)}%`;
+  }
   if (m.status === "uploaded") return auto ? "Ready to analyse" : "Waiting";
   if (m.status === "done") return "Analysed";
   if (m.status === "failed") return "Stopped";
   return m.status === "queued" ? "Queued" : m.status;
+};
+/** The server's message without its error class, starting with a capital. */
+export const plainError = (e: string | null | undefined) => {
+  const t = (e ?? "").replace(/^\w*(Error|Exception): /, "");
+  return t.charAt(0).toUpperCase() + t.slice(1);
 };
 const statusClass = (m: MatchRow) => `status ${m.status === "done" ? "done" : m.status === "processing" || m.status === "queued" ? "processing" : m.status === "failed" ? "failed" : ""}`;
 const href = (m: MatchRow) => `#/match/${m.id}`;
@@ -26,7 +34,6 @@ const sum = (v: (number | undefined)[]) => v.reduce<number>((a, b) => a + (b ?? 
 const PitchThumb = () => (
   <svg viewBox="0 0 160 90" preserveAspectRatio="xMidYMid slice" aria-hidden>
     <rect width="160" height="90" fill="var(--pitch)" />
-    {[0, 2, 4, 6].map((i) => <rect key={i} x={10 + i * 17.5} y={8} width={17.5} height={74} fill="var(--pitch-stripe)" />)}
     <g fill="none" stroke="var(--pitch-line)" strokeWidth={0.8}>
       <rect x={10} y={8} width={140} height={74} />
       <line x1={80} y1={8} x2={80} y2={82} />
@@ -42,101 +49,89 @@ const PossBar = ({ m }: { m: MatchRow }) => {
   if (a == null || b == null) return null;
   return (
     <div>
-      <div className="poss"><i style={{ width: `${a}%`, background: "var(--team-0)" }} /><i style={{ width: `${b}%`, background: "var(--team-1)" }} /></div>
-      <div className="poss-label"><span>{m.teams[0]} {pct(a)}</span><span>{pct(b)} {m.teams[1]}</span></div>
+      <div className="poss-label"><span><b>{pct(a)}</b> {m.teams[0]}</span><span>{m.teams[1]} <b>{pct(b)}</b></span></div>
+      <div className="poss" role="img" aria-label={`Possession: ${m.teams[0]} ${pct(a)}, ${m.teams[1]} ${pct(b)}`}><i style={{ width: `${a}%`, background: "var(--team-0)" }} /><i style={{ width: `${b}%`, background: "var(--team-1)" }} /></div>
     </div>
   );
 };
 
-const MatchCard = ({ m, auto }: { m: MatchRow; auto: boolean }) => (
-  <a className="match-card" href={href(m)}>
-    <div className="thumb">
-      {m.has_video ? <img src={api.frame(m.id)} alt="" loading="lazy" /> : <PitchThumb />}
-      <span className={statusClass(m)}>{statusText(m, auto)}</span>
-    </div>
-    <div className="body">
-      <div className="title">{m.title}</div>
-      <div className="teams">{m.teams[0]} v {m.teams[1]}{m.summary?.minutes ? ` · ${m.summary.minutes.toFixed(1)} min` : ""}</div>
-      {m.status === "processing" && <div className="progress" style={{ width: "100%" }}><div style={{ width: `${m.progress * 100}%` }} /></div>}
-      <PossBar m={m} />
-    </div>
-  </a>
+const length = (min: number) => `${Math.floor(min)}:${String(Math.round((min % 1) * 60)).padStart(2, "0")}`;
+
+/** A frame of the match, or a plain pitch when there is no picture. */
+const Thumb = ({ m }: { m: MatchRow }) => {
+  const [broken, setBroken] = useState(false);
+  return (
+    <a className="thumb" href={href(m)} tabIndex={-1} aria-hidden>
+      {m.has_video && !broken ? <img src={api.frame(m.id)} alt="" loading="lazy" onError={() => setBroken(true)} /> : <PitchThumb />}
+      {m.summary?.minutes ? <time>{length(m.summary.minutes)}</time> : null}
+    </a>
+  );
+};
+
+/** The match library: one row per match with its picture, state, finding, possession and files. */
+const Library = ({ rows, auto, onDelete }: { rows: MatchRow[]; auto: boolean; onDelete?: (m: MatchRow) => void }) => (
+  <div className={onDelete ? "library editable" : "library"}>
+    {rows.map((m) => (
+      <div className="lib-row" key={m.id}>
+        <Thumb m={m} />
+        <div>
+          <a className="lib-title" href={href(m)}>{m.title}</a>
+          {m.title !== `${m.teams[0]} v ${m.teams[1]}` && <p className="muted">{m.teams[0]} v {m.teams[1]}</p>}
+          <span className={statusClass(m)}>{statusText(m, auto)}</span>
+          {m.status === "processing" && <div className="progress"><div style={{ width: `${m.progress * 100}%` }} /></div>}
+          {m.status === "failed" && m.error && <p className="muted">{plainError(m.error)}</p>}
+        </div>
+        <div className="lib-headline">
+          {m.summary?.headline && <p>{m.summary.headline}</p>}
+          {m.summary?.events ? <p className="muted">{m.summary.events} events</p> : null}
+        </div>
+        <div className="lib-poss"><PossBar m={m} /></div>
+        <div className="actions">
+          {m.status === "done" && <a className="btn small" href={api.file(m.id, "report.pdf")}>PDF report</a>}
+          {onDelete && <button className="btn small" disabled={m.status === "processing"} onClick={() => onDelete(m)}>Delete</button>}
+        </div>
+      </div>
+    ))}
+  </div>
 );
 
-/** The home page: what has been analysed, and the way to analyse more. */
+const NoMatches = () => (
+  <div className="lib-none">
+    <h2>No matches yet</h2>
+    <p>Upload a match video. The players and the ball are tracked and placed on the pitch, and you get the video with a timeline, clips, team shape, passing and a PDF report.</p>
+    <a className="btn primary" href="#/upload"><Icon.plus />Upload match</a>
+  </div>
+);
+
+/** The home page: the matches you are working on, newest first. */
 export const Dashboard = ({ rows, error }: { rows: MatchRow[]; error: string | null }) => {
   const auto = useAuto();
   const done = rows.filter((m) => m.status === "done" && m.summary);
   const minutes = sum(done.map((m) => m.summary?.minutes));
   const players = sum(done.map((m) => m.summary?.players_tracked));
   const times = done.map((m) => m.summary?.processing_s).filter((v): v is number => v != null);
-  const avgTime = times.length ? sum(times) / times.length : null;
-
+  const avg = times.length ? sum(times) / times.length : null;
   return (
     <div>
-      <div className="hero">
+      <div className="view-head">
         <div>
-          <p className="eyebrow">Match analysis workspace</p>
-          <h1>Upload a match and explore what the AI finds.</h1>
-          <p>Players, goalkeepers, referees and the ball are detected and tracked, put on a real pitch, and turned into possession, passing, shape, running and nine match measures.</p>
+          <h1>Recent matches</h1>
+          {done.length > 0 && (
+            <p className="lede">
+              <b>{done.length}</b> of {rows.length} analysed, <b>{minutes.toFixed(0)}</b> minutes of football{players ? <>, <b>{players}</b> player tracks</> : null}
+              {avg != null && <>, <b>{avg < 90 ? `${avg.toFixed(0)} s` : `${(avg / 60).toFixed(1)} min`}</b> to analyse a match on average</>}.
+            </p>
+          )}
         </div>
-        <div className="row">
-          <a className="btn primary big" href="#/upload"><Icon.plus />Analyze new match</a>
-        </div>
+        {rows.length > 8 && <a className="btn" href="#/matches">All {rows.length} matches</a>}
       </div>
-
-      <div className="tiles">
-        <div className="tile"><span>Matches analysed</span><b>{done.length}</b><small>{rows.length} in the workspace</small></div>
-        <div className="tile"><span>Minutes of football</span><b>{minutes ? minutes.toFixed(0) : "0"}</b><small>across analysed matches</small></div>
-        <div className="tile"><span>Players tracked</span><b>{players || "–"}</b><small>tracks seen half a second or more</small></div>
-        <div className="tile"><span>Processing time</span><b>{avgTime == null ? "–" : avgTime < 90 ? `${avgTime.toFixed(0)} s` : `${(avgTime / 60).toFixed(1)} min`}</b><small>average per match</small></div>
-      </div>
-
       {error && <p className="error">{error}</p>}
-
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div className="card-head"><h2>Recent matches</h2><a className="btn small" href="#/matches">All matches</a></div>
-        {rows.length === 0 ? (
-          <div className="empty-note">No matches yet. Upload one to see the full analysis.</div>
-        ) : (
-          <div className="match-cards">{rows.slice(0, 6).map((m) => <MatchCard key={m.id} m={m} auto={auto} />)}</div>
-        )}
-      </div>
-
-      <div className="grid2">
-        <div className="card">
-          <div className="card-head"><h2>Possession by match</h2><span>first team's share</span></div>
-          {done.length === 0 ? <div className="empty-note">Analysed matches show up here.</div> : (
-            <div className="bars">
-              {done.slice(0, 8).map((m) => (
-                <div className="bar-row" key={m.id}>
-                  <span title={m.title}>{m.title}</span>
-                  <PossBar m={m} />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="card">
-          <div className="card-head"><h2>Latest reports</h2><span>PDF</span></div>
-          {done.length === 0 ? <div className="empty-note">Each analysed match gets a written report.</div> : (
-            <div className="activity">
-              {done.slice(0, 5).map((m) => (
-                <a className="item" key={m.id} href={`#/match/${m.id}`}>
-                  <span className="ico"><Icon.report /></span>
-                  <span><b>{m.title}</b><small>{m.summary?.headline ?? `${m.teams[0]} v ${m.teams[1]}`}</small></span>
-                  <span className="muted">{m.summary?.events ?? 0} events</span>
-                </a>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+      {rows.length === 0 ? <NoMatches /> : <Library rows={rows.slice(0, 8)} auto={auto} />}
     </div>
   );
 };
 
-/** Every match, as a table. */
+/** Every match in the library. */
 export const Matches = ({ rows, setRows, error, query }: {
   rows: MatchRow[]; setRows: (f: (r: MatchRow[]) => MatchRow[]) => void; error: string | null; query: string;
 }) => {
@@ -147,38 +142,14 @@ export const Matches = ({ rows, setRows, error, query }: {
     <div>
       <div className="view-head">
         <div>
-          <p className="crumbs"><a href="#/">Overview</a> / Match Analysis</p>
-          <h1>Match Analysis</h1>
-          <p className="lede">Open a match to see the video and the 2D pitch side by side, with every measure on the same clock.</p>
+          <h1>{q ? `Matches with “${query}”` : "All matches"}</h1>
+          <p className="lede">{shown.length === rows.length ? `${rows.length}` : `${shown.length} of ${rows.length}`} in the library. Open one to see the video and the pitch on the same clock.</p>
         </div>
-        <a className="btn primary" href="#/upload"><Icon.plus />Analyze new match</a>
+        <a className="btn primary" href="#/upload"><Icon.plus />Upload match</a>
       </div>
       {error && <p className="error">{error}</p>}
-      <div className="card">
-        <div className="card-head"><h2>{q ? `Matches matching "${query}"` : "All matches"}</h2><span>{shown.length} of {rows.length}</span></div>
-        {shown.length === 0 ? <div className="empty-note">{q ? "No match has that in its title or team names." : "Nothing here yet."}</div> : (
-          <div className="table-scroll"><table>
-            <thead><tr><th>Match</th><th>Status</th><th>Headline</th><th className="num">Possession</th><th /></tr></thead>
-            <tbody>
-              {shown.map((m) => (
-                <tr key={m.id}>
-                  <td><a href={href(m)}>{m.title}</a><div className="muted">{m.teams[0]} v {m.teams[1]}</div></td>
-                  <td>
-                    <span className={statusClass(m)}>{statusText(m, auto)}</span>
-                    {m.status === "processing" && <div className="progress"><div style={{ width: `${m.progress * 100}%` }} /></div>}
-                    {m.status === "failed" && <div className="error muted">{m.error}</div>}
-                  </td>
-                  <td>{m.summary?.headline ?? ""}</td>
-                  <td className="num">{m.summary ? m.summary.possession.map(pct).join(" / ") : ""}</td>
-                  <td className="num">
-                    <button className="btn small" disabled={m.status === "processing"} onClick={() => api.remove(m.id).then(() => setRows((r) => r.filter((x) => x.id !== m.id)))}>Delete</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table></div>
-        )}
-      </div>
+      {rows.length === 0 ? <NoMatches /> : shown.length === 0 ? <div className="empty-note">No match has that in its title or team names.</div>
+        : <Library rows={shown} auto={auto} onDelete={(m) => { void api.remove(m.id).then(() => setRows((r) => r.filter((x) => x.id !== m.id))); }} />}
     </div>
   );
 };
@@ -210,8 +181,7 @@ export const Upload = () => {
     <div>
       <div className="view-head">
         <div>
-          <p className="crumbs"><a href="#/">Overview</a> / <a href="#/matches">Match Analysis</a> / New match</p>
-          <h1>Analyze a new match</h1>
+          <h1>Upload a match</h1>
         </div>
       </div>
       <div
@@ -258,7 +228,7 @@ export const Upload = () => {
 const SECTIONS: Record<string, { title: string; lede: string; items: string[]; tab?: string }> = {
   players: {
     title: "Players",
-    lede: "Individual profiles across matches. Today each match already shows every tracked player's distance, speed and sprints; click a player on the pitch in Match Analysis.",
+    lede: "Individual profiles across matches. Today each match already shows every tracked player's distance, speed and sprints; click a player on the pitch in Match analysis.",
     items: ["Player profile: position, team, minutes played", "Distance covered, average and top speed", "Personal heatmap and passing links", "Performance over several matches", "Later: player comparisons and scouting notes"],
   },
   teams: {
@@ -287,14 +257,13 @@ export const Roadmap = ({ section, rows }: { section: string; rows: MatchRow[] }
     <div>
       <div className="view-head">
         <div>
-          <p className="crumbs"><a href="#/">Overview</a> / {s.title}</p>
           <h1>{s.title}</h1>
           <p className="lede">{s.lede}</p>
         </div>
         {latest && <a className="btn" href={`#/match/${latest.id}`}>Open the latest match</a>}
       </div>
       <div className="card">
-        <div className="card-head"><h2>Coming to this page</h2><span>roadmap</span></div>
+        <div className="card-head"><h2>Planned for this page</h2></div>
         <ul className="roadmap">{s.items.map((i) => <li key={i}>{i}</li>)}</ul>
       </div>
     </div>

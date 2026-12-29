@@ -113,15 +113,15 @@ export const ShapesSvg = ({ shapes, aspect, live, follow }: { shapes: DrawShape[
           }
           case "label": {
             const r = 0.02 * W;
-            const words = `${s.text ?? ""}${s.speed && s._v != null ? ` · ≈${Math.round(s._v)} km/h` : ""}`;
+            const words = `${s.text ?? ""}${s.speed && s._v != null ? `  ≈${Math.round(s._v)} km/h` : ""}`;
             const size = 24;
             const wText = words.length * size * 0.56;
             return (
               <g key={i}>
                 <ellipse cx={a[0]} cy={a[1]} rx={r} ry={r / 3} fill="none" stroke={s.color} strokeWidth={th + 1} />
                 <line x1={a[0]} y1={a[1] - r / 3} x2={a[0]} y2={a[1] - 0.09 * H + 8} stroke={s.color} strokeWidth={2} />
-                <rect x={a[0] - 6 - r} y={a[1] - 0.09 * H - size} width={wText + 12} height={size + 10} fill="rgba(20,20,20,0.92)" stroke={s.color} strokeWidth={2} rx={4} />
-                <text x={a[0] - r} y={a[1] - 0.09 * H} fontSize={size} fill="#fff" style={{ fontWeight: 700, fontFamily: "Inter, sans-serif" }}>{words}</text>
+                <rect x={a[0] - 6 - r} y={a[1] - 0.09 * H - size} width={wText + 12} height={size + 10} fill="rgba(24,36,45,0.92)" stroke={s.color} strokeWidth={2} rx={2} />
+                <text x={a[0] - r} y={a[1] - 0.09 * H} fontSize={size} fill="#fff" style={{ fontWeight: 700, fontFamily: "Archivo, sans-serif" }}>{words}</text>
               </g>
             );
           }
@@ -130,8 +130,8 @@ export const ShapesSvg = ({ shapes, aspect, live, follow }: { shapes: DrawShape[
             const wText = (s.text ?? "").length * size * 0.56;
             return (
               <g key={i}>
-                <rect x={a[0] - 6} y={a[1] - size} width={wText + 12} height={size + 10} fill="rgba(20,20,20,0.92)" rx={4} />
-                <text x={a[0]} y={a[1]} fontSize={size} fill={s.color} style={{ fontWeight: 700, fontFamily: "Inter, sans-serif" }}>{s.text}</text>
+                <rect x={a[0] - 6} y={a[1] - size} width={wText + 12} height={size + 10} fill="rgba(24,36,45,0.92)" rx={2} />
+                <text x={a[0]} y={a[1]} fontSize={size} fill={s.color} style={{ fontWeight: 700, fontFamily: "Archivo, sans-serif" }}>{s.text}</text>
               </g>
             );
           }

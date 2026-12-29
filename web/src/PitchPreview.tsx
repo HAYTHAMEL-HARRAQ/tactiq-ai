@@ -39,7 +39,8 @@ export const PitchPreview = ({ id }: { id: number }) => {
   };
 
   return (
-    <div className="stack">
+    <div className="card stack">
+      <h3 style={{ margin: 0 }}>Check the pitch it finds</h3>
       <div className="row">
         <label className="field">Second of the clip<input type="number" min={0} step={0.5} value={t} onChange={(e) => setT(Number(e.target.value) || 0)} /></label>
         <button className="btn" onClick={run} disabled={busy}>{busy ? "Finding the pitch…" : "Show the pitch it finds"}</button>

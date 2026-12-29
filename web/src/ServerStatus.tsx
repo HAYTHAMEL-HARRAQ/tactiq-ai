@@ -31,7 +31,7 @@ export const ServerStatus = () => {
 
   if (!BASE || state === "ok" || state === "checking") return null;
   return (
-    <p className={state === "down" ? "error" : "muted"} role="status">
+    <p className={`server-note ${state === "down" ? "error" : "muted"}`} role="status">
       {state === "waking"
         ? "Waking up the analysis server. It sleeps when nobody uses it and takes about a minute to start."
         : "The analysis server is not answering. Try again in a few minutes."}

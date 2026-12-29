@@ -2,15 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { DetectPreview } from "./DetectPreview";
 import { PitchPreview } from "./PitchPreview";
-import { Icon } from "./Icons";
 import { LiveView } from "./LiveView";
 import { ClipsTab } from "./Clips";
 import { BuildUpTab, PlayersTab, PressingTab } from "./Coach";
 import { TaggingTab } from "./Tagging";
-import { ActionsPitch, AveragePositions, EventPitch, Heatmap, Legend, PassNetwork, PossessionBar, Replay } from "./charts";
+import { ActionsPitch, AveragePositions, EventPitch, Heatmap, PassNetwork, PossessionBar, Replay } from "./charts";
 import type { ActionTeam, Analysis, Insight, MatchEvent, MatchRow, TeamKey, TeamStats } from "./types";
 
-const TABS = ["Overview", "Tagging", "Clips", "Players", "Pressing", "Build-up", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
+const TABS = ["Match view", "Tagging", "Clips", "Players", "Pressing", "Build-up", "Positions", "Passing", "Actions", "Halves", "Key events", "Replay", "Video", "Report"] as const;
 type Tab = (typeof TABS)[number];
 const KEYS: TeamKey[] = ["0", "1"];
 
@@ -19,12 +18,10 @@ const fmt = (v: number | string | null | undefined, unit = "", digits = 0) => {
   return typeof v === "number" ? `${v.toFixed(digits)}${unit}` : `${v}${unit}`;
 };
 
-const pct = (v: number | null | undefined) => (v == null ? "–" : String(Math.round(v)));
-
 export const MatchView = ({ id }: { id: number }) => {
   const [row, setRow] = useState<MatchRow | null>(null);
   const [data, setData] = useState<Analysis | null>(null);
-  const [tab, setTab] = useState<Tab>("Overview");
+  const [tab, setTab] = useState<Tab>("Match view");
   const [error, setError] = useState<string | null>(null);
   const [hasSound, setHasSound] = useState<boolean | null>(null);
   useEffect(() => {
@@ -59,58 +56,50 @@ export const MatchView = ({ id }: { id: number }) => {
   const coach = Boolean(data.match.pressing && data.match.players);
   const live = data.live && data.live.frames.length > 0 ? data.live : null;
   const score = data.match.actions?.score;
-  const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+  const showLive = tab === "Match view";
   return (
-    <div>
-      <div className="view-head" style={{ marginBottom: 16 }}>
-        <div>
-          <p className="crumbs"><a href="#/">Overview</a> / <a href="#/matches">Match Analysis</a> / {row.title}</p>
-          <h1>{row.title}</h1>
+    <div className="match">
+      <div className="match-bar">
+        <h1 className="scoreline">
+          <i style={{ background: "var(--team-0)" }} />{names[0]}
+          <span className="score">{score ? `${score.end[0]} – ${score.end[1]}` : "v"}</span>
+          {names[1]}<i style={{ background: "var(--team-1)" }} />
+        </h1>
+        <div className="match-meta">
+          {row.title !== `${names[0]} v ${names[1]}` && <b>{row.title}</b>}
+          {data.match.minutes.toFixed(1)} min analysed{score ? (score.goals_from === "given" ? ", score entered by you" : ", goals detected from the ball") : ""}
         </div>
-        <div className="row">
+        <div className="actions">
           <Names row={row} onRow={setRow} analysed />
-          <a className="btn" href={api.file(id, "report.pdf")}><Icon.report />PDF report</a>
+          <a className="btn" href={api.file(id, "report.pdf")}>PDF report</a>
           {row.kind === "video" && <a className="btn" href={api.file(id, "match-view.mp4")} download>Download video</a>}
         </div>
       </div>
-      <div className="scoreboard">
-        <div className="team">
-          <span className="crest" style={{ background: "var(--team-0)" }}>{initials(names[0])}</span>
-          <span>{names[0]}<small>Light shirts</small></span>
-        </div>
-        <div className="score">
-          {score ? `${score.end[0]} – ${score.end[1]}` : `${pct(data.match.teams["0"].possession_pct)} – ${pct(data.match.teams["1"].possession_pct)}`}
-          <small>{score ? (score.goals_from === "given" ? "score you entered" : "score, goals detected from the ball") : "possession %"} · {data.match.minutes.toFixed(1)} min analysed</small>
-        </div>
-        <div className="team away">
-          <span>{names[1]}<small>Dark shirts</small></span>
-          <span className="crest" style={{ background: "var(--team-1)" }}>{initials(names[1])}</span>
-        </div>
+      <div className="tabs" role="tablist" aria-label="Match pages">
+        {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
       </div>
-      {live ? (
-        <LiveView live={live} names={names} match={data.match} matchId={id} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} hasSound={hasSound} />
-      ) : (
-        <div className="card row" style={{ justifyContent: "space-between" }}>
-          <p className="muted" style={{ margin: 0 }}>This match was analysed before the synced video and pitch view existed. Run it again to get it.</p>
-          <button className="btn primary" onClick={() => api.process(id).then(() => window.location.reload())}>Analyse again</button>
-        </div>
-      )}
       {!coach && (
-        <div className="card row" style={{ justifyContent: "space-between", marginTop: 16 }}>
-          <p className="muted" style={{ margin: 0 }}>New for coaches: clips by event type, a per-player table, pressing and the defensive block, build-up patterns and scouting. This match was analysed before some of them; update it to add them. It reuses the tracking, so it takes a minute or two, not a full run.</p>
+        <div className="notice">
+          <p>This match was analysed before clips by event, the player table, pressing, build-up and scouting were added. Updating reuses the tracking, so it takes a minute or two.</p>
           <button className="btn primary" onClick={() => api.reanalyse(id).then(() => window.location.reload())}>Update the analysis</button>
         </div>
       )}
-      <div className="tabs" role="tablist" aria-label="Deeper analysis">
-        {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
-      </div>
-      {tab === "Overview" && (
-        <>
-          <h2 className="headline">{data.report.headline}</h2>
-          <div style={{ marginBottom: 16 }}><Legend names={names} /></div>
-          <Overview d={data} names={names} />
-        </>
+      {!live && showLive && (
+        <div className="notice">
+          <p>This match was analysed before the synced video and pitch existed. Run it again to get them.</p>
+          <button className="btn primary" onClick={() => api.process(id).then(() => window.location.reload())}>Analyse again</button>
+        </div>
       )}
+      {/* stays mounted on the other tabs, paused, so coming back finds the same moment */}
+      {live && (
+        <div hidden={!showLive}>
+          <LiveView live={live} names={names} match={data.match} matchId={id} video={row.kind === "video" ? api.file(id, "annotated.mp4") : undefined} hasSound={hasSound} active={showLive}>
+            <Overview d={data} names={names} />
+          </LiveView>
+        </div>
+      )}
+      {!live && showLive && <div className="match-body"><Overview d={data} names={names} /></div>}
+      {!showLive && <div className="match-body">
       {tab === "Tagging" && <TaggingTab id={id} names={names} />}
       {tab === "Clips" && <ClipsTab id={id} names={names} title={row.title} />}
       {tab === "Players" && <PlayersTab d={data} names={names} />}
@@ -124,6 +113,7 @@ export const MatchView = ({ id }: { id: number }) => {
       {tab === "Replay" && <ReplayTab d={data} />}
       {tab === "Video" && <div className="card"><video src={api.file(id, "match-view.mp4")} controls /><p className="muted" style={{ marginTop: 10 }}>The match with each player ringed in team colours and numbered, and the same moment on the 2D pitch underneath. <a href={api.file(id, "match-view.mp4")} download>Download this video</a> or <a href={api.file(id, "annotated.mp4")} download>the match video alone</a>.</p></div>}
       {tab === "Report" && <Report d={data} id={id} names={names} />}
+      </div>}
     </div>
   );
 };
@@ -150,7 +140,7 @@ const Names = ({ row, onRow, analysed }: { row: MatchRow; onRow: (r: MatchRow) =
       .then((r) => { onRow(r); setSaved(true); setOpen(false); })
       .catch((err: Error) => setError(err.message));
   };
-  if (!open) return <button className="btn" onClick={() => { setOpen(true); setSaved(false); }}>Rename match and teams</button>;
+  if (!open) return <button className="btn" onClick={() => { setOpen(true); setSaved(false); }}>Rename</button>;
   return (
     <form className="names-pop card stack" onSubmit={save}>
       <label className="field">Match<input type="text" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} autoFocus /></label>
@@ -173,10 +163,10 @@ const Waiting = ({ row, onRow }: { row: MatchRow; onRow: (r: MatchRow) => void }
   const at = Math.max(0, STEPS.findIndex((s) => s.stages.includes(row.stage ?? "queued")));
   const running = row.status === "queued" || row.status === "processing";
   return (
-    <div className="stack">
-      <div className="view-head">
+    <div className="stack match-body">
+      <div className="view-head" style={{ marginBottom: 0 }}>
         <div>
-          <p className="crumbs"><a href="#/">Overview</a> / <a href="#/matches">Match Analysis</a> / {row.title}</p>
+          <p className="crumbs"><a href="#/matches">Match analysis</a></p>
           <h1>{row.title}</h1>
           <p className="lede">{row.teams[0]} v {row.teams[1]}</p>
         </div>
@@ -185,7 +175,7 @@ const Waiting = ({ row, onRow }: { row: MatchRow; onRow: (r: MatchRow) => void }
       <div className="card stack">
         {row.status === "failed" ? (
           <>
-            <p className="error">The analysis stopped: {row.error}</p>
+            <p className="error">The analysis stopped: {(row.error ?? "").replace(/^\w*(Error|Exception): /, "")}</p>
             <div className="row">
               <button className="btn primary" onClick={() => api.process(row.id).then(() => window.location.reload())}>Analyse again</button>
             </div>
@@ -234,8 +224,8 @@ const KEY_ROWS: [string, (t: TeamStats) => string][] = [
 ];
 
 const TeamTable = ({ d, names, rows }: P & { rows: typeof KEY_ROWS }) => (
-  <table>
-    <thead><tr><th /><th className="num">{names[0]}</th><th className="num">{names[1]}</th></tr></thead>
+  <table className="duo">
+    <thead><tr><th /><th className="num"><span className="swatch" style={{ background: "var(--team-0)" }} />{names[0]}</th><th className="num"><span className="swatch" style={{ background: "var(--team-1)" }} />{names[1]}</th></tr></thead>
     <tbody>
       {rows.map(([label, f]) => (
         <tr key={label}><td>{label}</td>{KEYS.map((k) => <td key={k} className="num">{f(d.match.teams[k])}</td>)}</tr>
@@ -246,31 +236,41 @@ const TeamTable = ({ d, names, rows }: P & { rows: typeof KEY_ROWS }) => (
 
 const KIND_LABEL: Record<Insight["kind"], string> = { weakness: "Weakness", strength: "Strength", change: "Change after the break" };
 
-const InsightCard = ({ i, names }: { i: Insight; names: [string, string] }) => (
-  <div className="insight" style={{ borderLeftColor: `var(--team-${i.team})` }}>
-    <div className="tag">{names[i.team]} · {KIND_LABEL[i.kind]}</div>
-    <div style={{ fontWeight: 600 }}>{i.title}</div>
+const Finding = ({ i }: { i: Insight }) => (
+  <div className="insight">
+    <span className="kind">{KIND_LABEL[i.kind]}</span>
+    <b>{i.title}</b>
     <div>{i.detail}</div>
     {i.evidence.map((e) => (
-      <div key={e.measure} className="ev">Evidence: {e.measure} = {e.value}{e.unit && e.unit !== "%" ? ` ${e.unit}` : e.unit} ({e.context})</div>
+      <div key={e.measure} className="ev">{e.measure}: {e.value}{e.unit && e.unit !== "%" ? ` ${e.unit}` : e.unit}{e.context ? ` (${e.context})` : ""}</div>
     ))}
   </div>
 );
 
+/** The written report on the match: the finding, the numbers behind it, and what stands out for each team. */
 export const Overview = ({ d, names }: P) => {
   const pa = d.match.teams["0"].possession_pct;
   const pb = d.match.teams["1"].possession_pct;
   return (
-    <div className="stack">
-      <div className="card stack">
-        <p style={{ margin: 0 }}>{d.report.summary}</p>
+    <div className="card">
+      <div className="report-lead">
+        <h2 className="headline">{d.report.headline}</h2>
+        <p>{d.report.summary}</p>
         {pa != null && pb != null && <PossessionBar a={pa} b={pb} names={names} />}
       </div>
-      <div className="grid2">
-        <div className="card"><h3>Key numbers</h3><TeamTable d={d} names={names} rows={KEY_ROWS} /></div>
-        <div className="card stack">
-          <h3>What the numbers say</h3>
-          {d.insights.length === 0 ? <p className="muted">Nothing stood out past the thresholds.</p> : d.insights.map((i, n) => <InsightCard key={n} i={i} names={names} />)}
+      <div className="report-cols">
+        <div><h3>Key numbers</h3><TeamTable d={d} names={names} rows={KEY_ROWS} /></div>
+        <div className="insights">
+          {d.insights.length === 0 && <p className="muted">Nothing stood out past the thresholds.</p>}
+          {([0, 1] as const).map((k) => {
+            const mine = d.insights.filter((i) => Number(i.team) === k);
+            return mine.length > 0 && (
+              <div key={k}>
+                <h3 style={{ marginTop: k && d.insights.some((i) => Number(i.team) === 0) ? 16 : 0 }}><span className="swatch" style={{ background: `var(--team-${k})` }} />{names[k]}</h3>
+                {mine.map((i, n) => <Finding key={n} i={i} />)}
+              </div>
+            );
+          })}
         </div>
       </div>
       <Source d={d} />
@@ -279,7 +279,7 @@ export const Overview = ({ d, names }: P) => {
 };
 
 const Source = ({ d }: { d: Analysis }) => (
-  <p className="muted">
+  <p className="source">
     Source: {d.source.note ?? `${d.source.detector} detector`}; {d.source.frames} frames at {d.source.fps} fps
     {d.source.ball_seen_pct != null && `, ball seen in ${d.source.ball_seen_pct}% of frames`}
     {d.source.calibration?.mean_reprojection_error_m != null && `, calibration error ${d.source.calibration.mean_reprojection_error_m} m`}.
@@ -294,6 +294,7 @@ export const Positions = ({ d, names }: P) => (
         <div className="card" key={k}><h3>{names[Number(k) as 0 | 1]}: where they spent their time</h3><Heatmap grid={d.heatmaps[k]} name={names[Number(k) as 0 | 1]} /></div>
       ))}
     </div>
+    <div className="grid2">
     <div className="card"><h3>Average positions</h3><AveragePositions pos={d.average_positions} names={names} /></div>
     <div className="card">
       <h3>Shape (median over the match)</h3>
@@ -307,6 +308,7 @@ export const Positions = ({ d, names }: P) => (
           [`Midfield to attack, ${lab}`, (t: TeamStats) => fmt(t.shape?.[ph]?.gap_mid_att_m, " m", 1)],
         ] as [string, (t: TeamStats) => string][];
       })} />
+    </div>
     </div>
   </div>
 );
@@ -343,12 +345,12 @@ export const Passing = ({ d, names }: P) => {
 type ARow = [string, (t: ActionTeam) => string, string?];
 
 const ActionTable = ({ teams, names, rows }: { teams: Record<TeamKey, ActionTeam>; names: [string, string]; rows: ARow[] }) => (
-  <table>
-    <thead><tr><th /><th className="num">{names[0]}</th><th className="num">{names[1]}</th></tr></thead>
+  <table className="duo">
+    <thead><tr><th /><th className="num"><span className="swatch" style={{ background: "var(--team-0)" }} />{names[0]}</th><th className="num"><span className="swatch" style={{ background: "var(--team-1)" }} />{names[1]}</th></tr></thead>
     <tbody>
       {rows.map(([label, f, help]) => (
         <tr key={label}>
-          <td>{label}{help && <div className="muted" style={{ fontSize: 12 }}>{help}</div>}</td>
+          <td className={label.startsWith("  ") ? "sub" : undefined}>{label.trim()}{help && <div className="muted" style={{ fontSize: 12 }}>{help}</div>}</td>
           {KEYS.map((k) => <td key={k} className="num">{f(teams[k])}</td>)}
         </tr>
       ))}
@@ -475,7 +477,7 @@ export const Events = ({ d, names }: P) => {
           ))}
         </div>
       </div>
-      <div className="card" style={{ alignSelf: "start", position: "sticky", top: 12 }}>
+      <div className="card" style={{ alignSelf: "start", position: "sticky", top: 60 }}>
         <h3>Where it happened</h3>
         <EventPitch ev={active} names={names} />
         <p className="muted">{active ? `${TYPE_LABEL[active.type] ?? active.type}, ${active.where}` : "Hover an event in the list."}</p>
@@ -486,8 +488,8 @@ export const Events = ({ d, names }: P) => {
 
 export const ReplayTab = ({ d }: { d: Analysis }) => (
   <div className="card">
-    <Replay frames={d.replay.frames} fps={d.replay.fps} nHome={d.replay.teams.home.players.length} />
-    <p className="muted">Tracked positions on the pitch, five times a second (the white dot is the ball). Each half is mirrored so the first team always attacks left to right.</p>
+    <div className="replay"><Replay frames={d.replay.frames} fps={d.replay.fps} nHome={d.replay.teams.home.players.length} /></div>
+    <p className="muted" style={{ margin: "12px 0 0" }}>Tracked positions on the pitch, five times a second (the white dot is the ball). Each half is mirrored so the first team always attacks left to right.</p>
   </div>
 );
 

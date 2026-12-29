@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import { PlayerLabels, playersAt, useVideoTracks } from "./Labels";
+import { Timeline } from "./Timeline";
 import type { Clip, CodeButton } from "./types";
 
 const clock = (s: number | null | undefined) => {
   const v = Math.max(0, s ?? 0);
   return `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")}.${Math.floor((v % 1) * 10)}`;
 };
-const teamColour = (t: number | null | undefined) => (t === 0 || t === 1 ? `var(--team-${t})` : "var(--faint)");
+const teamColour = (t: number | null | undefined) => (t === 0 || t === 1 ? `var(--team-${t})` : "var(--muted)");
 
 /** Live event coding: a code window of buttons with keyboard keys. Press one while the video
  * plays and the event is saved around that moment (a few seconds before and after), for the
@@ -81,16 +82,26 @@ export const TaggingTab = ({ id, names }: { id: number; names: [string, string] 
   }, [buttons, press, editing]);
 
   const colourOf = useMemo(() => new Map(buttons.map((b) => [b.code, b.color])), [buttons]);
+  // one timeline row per code, in the order they were first used
+  const rows = useMemo(() => {
+    const by = new Map<string, Clip[]>();
+    for (const e of events) by.set(e.code ?? e.label, [...(by.get(e.code ?? e.label) ?? []), e]);
+    return [...by.entries()].map(([label, list]) => ({
+      key: label, label,
+      items: list.map((e) => ({ id: e.id, start: e.start, end: e.end, team: e.team, colour: e.team === 0 || e.team === 1 ? teamColour(e.team) : colourOf.get(e.code ?? "") ?? "#96a4ad", title: `${e.label}, ${clock(e.start)} to ${clock(e.end)}`, selected: e.id === sel })),
+    }));
+  }, [events, colourOf, sel]);
   const selected = events.find((e) => e.id === sel) ?? null;
   const seen = labels && vt ? playersAt(vt, now) : [];
 
   return (
     <div className="stack">
       <div className="tag-layout">
-        <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+        <div className="stack">
+        <div className="stage panel-stage">
           <div className="live-head">
-            <span><span className="dot" />Code window · {clock(now)}</span>
-            <span className="row" style={{ gap: 6 }}>
+            <span>{clock(now)}</span>
+            <span className="row">
               {vt && vt.frames.length > 0 && <button className={`btn small${labels ? " on" : ""}`} aria-pressed={labels} onClick={() => setLabels((x) => !x)}>Labels</button>}
               <a className="btn small" href={api.eventsCsv(id)} download>All events (CSV)</a>
             </span>
@@ -101,8 +112,14 @@ export const TaggingTab = ({ id, names }: { id: number; names: [string, string] 
               onLoadedMetadata={(e) => setDur(e.currentTarget.duration)} />
             {labels && <PlayerLabels video={video} seen={seen} speed={Boolean(vt?.speed.shown)} />}
           </div>
-          <Timeline events={events} dur={dur} now={now} colourOf={colourOf} onSeek={(t, cid) => { if (video.current) video.current.currentTime = t; if (cid) setSel(cid); }} />
+          <Timeline rows={rows} dur={dur} now={now} onSeek={(t) => { if (video.current) video.current.currentTime = t; }}
+            onItem={(cid, t) => { if (video.current) video.current.currentTime = t; setSel(cid); }} empty={<p className="muted" style={{ margin: "10px 0 0" }}>Each button gets its own row here once you press it.</p>} />
         </div>
+        {selected && <EventEditor key={selected.id} id={id} ev={selected} names={names} buttons={buttons} video={video} seen={vt ? playersAt(vt, video.current?.currentTime ?? 0) : []}
+        onChange={(c) => setEvents((e) => e.map((x) => (x.id === c.id ? { ...x, ...c } : x)))}
+        onDelete={() => { void api.deleteClip(id, selected.id).then(() => { setEvents((e) => e.filter((x) => x.id !== selected.id)); setSel(null); }); }} />}
+        </div>
+        <div className="stack">
         <div className="card stack">
           <div className="card-head"><h2>Code buttons</h2><button className="btn small" onClick={() => setEditing((x) => !x)}>{editing ? "Done" : "Edit buttons"}</button></div>
           <div className="row" role="radiogroup" aria-label="Team">
@@ -115,11 +132,10 @@ export const TaggingTab = ({ id, names }: { id: number; names: [string, string] 
           {editing ? <ButtonEditor buttons={buttons} onSaved={(b) => { setButtons(b); setEditing(false); }} /> : (
             <div className="code-grid">
               {buttons.map((b) => (
-                <button key={b.code} className={`code-btn${open[b.code] != null ? " running" : ""}`} style={{ borderColor: b.color }} onClick={() => void press(b).catch((e: Error) => setMsg(e.message))}>
-                  <span className="code-dot" style={{ background: b.color }} />
+                <button key={b.code} className={`code-btn${open[b.code] != null ? " running" : ""}`} style={{ "--code": b.color } as CSSProperties} onClick={() => void press(b).catch((e: Error) => setMsg(e.message))}>
                   <b>{b.code}</b>
                   {b.key && <kbd>{b.key.toUpperCase()}</kbd>}
-                  <small>{b.mode === "span" ? (open[b.code] != null ? `recording since ${clock(open[b.code])}` : "start / stop") : `−${b.before} s / +${b.after} s`}</small>
+                  <small>{b.mode === "span" ? (open[b.code] != null ? `recording since ${clock(open[b.code])}` : "start / stop") : `${b.before} s before, ${b.after} after`}</small>
                 </button>
               ))}
             </div>
@@ -127,39 +143,23 @@ export const TaggingTab = ({ id, names }: { id: number; names: [string, string] 
           {msg && <p className="muted" style={{ margin: 0 }} aria-live="polite">{msg}</p>}
           <p className="muted" style={{ margin: 0 }}>Keys: a button's letter codes it; 1 and 2 pick the team, 0 none; space plays or pauses; ← → move 2 s; , and . step one frame.</p>
         </div>
-      </div>
-      {selected && <EventEditor key={selected.id} id={id} ev={selected} names={names} buttons={buttons} video={video} seen={vt ? playersAt(vt, video.current?.currentTime ?? 0) : []}
-        onChange={(c) => setEvents((e) => e.map((x) => (x.id === c.id ? { ...x, ...c } : x)))}
-        onDelete={() => { void api.deleteClip(id, selected.id).then(() => { setEvents((e) => e.filter((x) => x.id !== selected.id)); setSel(null); }); }} />}
-      <div className="card">
-        <div className="card-head"><h2>Coded events</h2><span>{events.length} · also in the Clips tab under “Coded”</span></div>
+      <div className="card clip-list short">
+        <div className="card-head"><h2>Coded events</h2><span>{events.length}, also in the Clips tab under “Coded”</span></div>
         {events.length === 0 && <p className="muted">Nothing coded yet. Play the video and press a button or its key.</p>}
         {events.map((e) => (
           <button key={e.id} className={`event clip-row${sel === e.id ? " active" : ""}`} onClick={() => { setSel(e.id); if (video.current) video.current.currentTime = e.start; }}>
             <span>{clock(e.start).slice(0, -2)}</span>
             <span>
-              <span className="code-dot" style={{ background: colourOf.get(e.code ?? "") ?? "var(--faint)" }} />
+              <span className="code-dot" style={{ background: colourOf.get(e.code ?? "") ?? "var(--muted)" }} />
               <b>{e.label}</b> <span className="swatch" style={{ background: teamColour(e.team) }} /><span className="muted">{e.team === 0 || e.team === 1 ? names[e.team] : "no team"}
-                {e.player != null ? ` · #${e.player % 100000}` : ""} · {(e.end - e.start).toFixed(1)} s</span>
+                {e.player != null ? `, #${e.player % 100000}` : ""}, {(e.end - e.start).toFixed(1)} s</span>
               {(e.tags.length > 0 || e.comment) && <span className="clip-tags">{e.tags.map((t) => <span key={t} className="tag">{t}</span>)}{e.comment && <span className="muted"> “{e.comment.slice(0, 60)}”</span>}</span>}
             </span>
           </button>
         ))}
       </div>
-    </div>
-  );
-};
-
-/** The coded events on a bar under the video; click one to jump to it. */
-const Timeline = ({ events, dur, now, colourOf, onSeek }: { events: Clip[]; dur: number; now: number; colourOf: Map<string, string>; onSeek: (t: number, id?: string) => void }) => {
-  if (!dur) return null;
-  return (
-    <div className="code-timeline" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onSeek(((e.clientX - r.left) / r.width) * dur); }}>
-      {events.map((e) => (
-        <span key={e.id} title={`${e.label} ${clock(e.start)}`} style={{ left: `${(e.start / dur) * 100}%`, width: `${Math.max(0.4, ((e.end - e.start) / dur) * 100)}%`, background: colourOf.get(e.code ?? "") ?? "var(--blue)" }}
-          onClick={(ev) => { ev.stopPropagation(); onSeek(e.start, e.id); }} />
-      ))}
-      <i style={{ left: `${(now / dur) * 100}%` }} />
+        </div>
+      </div>
     </div>
   );
 };
@@ -185,7 +185,7 @@ const EventEditor = ({ id, ev, names, buttons, video, seen, onChange, onDelete }
   const players = seen.filter((p) => p.role !== "referee" && (ev.team == null || p.team === ev.team));
   return (
     <div className="card stack">
-      <div className="card-head"><h2>Edit: {ev.label} · {clock(ev.start)} to {clock(ev.end)}</h2><button className="btn small" onClick={onDelete}>Delete event</button></div>
+      <div className="card-head"><h2>{ev.label}, {clock(ev.start)} to {clock(ev.end)}</h2><button className="btn small" onClick={onDelete}>Delete event</button></div>
       <div className="row">
         <select value={ev.code ?? ""} onChange={(e) => save({ code: e.target.value, label: e.target.value })} aria-label="Event">
           {!buttons.some((b) => b.code === ev.code) && <option value={ev.code ?? ""}>{ev.label}</option>}
@@ -231,17 +231,17 @@ const ButtonEditor = ({ buttons, onSaved }: { buttons: CodeButton[]; onSaved: (b
     <div className="stack">
       <div className="table-scroll">
         <table>
-          <thead><tr><th>Name</th><th>Key</th><th>Before (s)</th><th>After (s)</th><th>Kind</th><th>Colour</th><th /></tr></thead>
+          <thead><tr><th>Name</th><th>Key</th><th>Before</th><th>After</th><th>Kind</th><th>Colour</th><th /></tr></thead>
           <tbody>
             {rows.map((b, i) => (
               <tr key={i}>
-                <td><input type="text" value={b.code} maxLength={40} onChange={(e) => set(i, { code: e.target.value })} style={{ width: 120 }} /></td>
-                <td><input type="text" value={b.key} maxLength={1} onChange={(e) => set(i, { key: e.target.value.toLowerCase() })} style={{ width: 40 }} /></td>
-                <td><input type="number" min={0} max={60} value={b.before} onChange={(e) => set(i, { before: Number(e.target.value) })} style={{ width: 60 }} /></td>
-                <td><input type="number" min={0} max={60} value={b.after} onChange={(e) => set(i, { after: Number(e.target.value) })} style={{ width: 60 }} /></td>
+                <td><input type="text" value={b.code} maxLength={40} onChange={(e) => set(i, { code: e.target.value })} style={{ width: 98 }} /></td>
+                <td><input type="text" value={b.key} maxLength={1} onChange={(e) => set(i, { key: e.target.value.toLowerCase() })} style={{ width: 34 }} /></td>
+                <td><input type="number" min={0} max={60} value={b.before} onChange={(e) => set(i, { before: Number(e.target.value) })} style={{ width: 48 }} /></td>
+                <td><input type="number" min={0} max={60} value={b.after} onChange={(e) => set(i, { after: Number(e.target.value) })} style={{ width: 48 }} /></td>
                 <td><select value={b.mode} onChange={(e) => set(i, { mode: e.target.value as CodeButton["mode"] })}><option value="instant">moment</option><option value="span">start / stop</option></select></td>
                 <td><input type="color" value={b.color} onChange={(e) => set(i, { color: e.target.value })} aria-label="Colour" /></td>
-                <td><button className="btn small" onClick={() => setRows((r) => r.filter((_, j) => j !== i))}>Remove</button></td>
+                <td><button className="btn small" aria-label={`Remove ${b.code}`} title="Remove" onClick={() => setRows((r) => r.filter((_, j) => j !== i))}>×</button></td>
               </tr>
             ))}
           </tbody>
@@ -250,7 +250,7 @@ const ButtonEditor = ({ buttons, onSaved }: { buttons: CodeButton[]; onSaved: (b
       <div className="row">
         <button className="btn small" onClick={() => setRows((r) => [...r, { code: `Event ${r.length + 1}`, key: "", before: 4, after: 4, mode: "instant", color: "#4dabf7" }])}>Add a button</button>
         <button className="btn small primary" onClick={() => api.saveCodeWindow(rows).then((r) => onSaved(r.buttons)).catch((e: Error) => setErr(e.message))}>Save buttons</button>
-        <span className="muted">Keys 0, 1 and 2 are kept for the team. A key used twice is dropped.</span>
+        <span className="muted">Before and after are in seconds. Keys 0, 1 and 2 are kept for the team. A key used twice is dropped.</span>
       </div>
       {err && <p className="error">{err}</p>}
     </div>

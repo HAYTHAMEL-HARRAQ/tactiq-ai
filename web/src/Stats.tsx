@@ -17,7 +17,7 @@ const Credits = ({ credits }: { credits: Credit[] }) =>
     <p className="muted credit">
       Data:{" "}
       {credits.map((c, i) => (
-        <span key={c.source}>{i > 0 && " · "}<a href={c.url} target="_blank" rel="noreferrer">{c.name}</a></span>
+        <span key={c.source}>{i > 0 && ", "}<a href={c.url} target="_blank" rel="noreferrer">{c.name}</a></span>
       ))}
     </p>
   ) : null;
@@ -49,7 +49,6 @@ export const StatsSearch = ({ kind }: { kind: Kind }) => {
     <div>
       <div className="view-head">
         <div>
-          <p className="crumbs"><a href="#/">Overview</a> / {title}</p>
           <h1>{title}</h1>
           <p className="lede">
             Search {kind === "players" ? "a player" : "a team"} by name: league tables, fixtures and results from football-data.org, plus FBref season stats from the leagues you import.
@@ -77,7 +76,7 @@ export const StatsSearch = ({ kind }: { kind: Kind }) => {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td><a href={`#/${kind}/${r.id}`}>{r.name}</a>{kind === "players" && <div className="muted">{[r.position, r.country].filter(Boolean).join(" · ")}</div>}</td>
+                  <td><a href={`#/${kind}/${r.id}`}>{r.name}</a>{kind === "players" && <div className="muted">{[r.position, r.country].filter(Boolean).join(", ")}</div>}</td>
                   {kind === "players" && <td>{(r.teams ?? []).slice(0, 3).join(", ")}</td>}
                   <td><span className="muted">{r.competitions.slice(0, 3).join(", ")}{r.competitions.length > 3 ? ` +${r.competitions.length - 3}` : ""}</span></td>
                   <td className="num">{fmt(r.matches)}</td>
@@ -162,7 +161,7 @@ const FootballData = ({ fd }: { fd: FootballDataStatus }) => (
       <p className="muted">Add the repository secret <b>{fd.token_env}</b> in GitHub (Settings, Secrets and variables, Actions) and run the deploy again. The server then fetches the data on its own, about 5 minutes for all 12 competitions.</p>
     )}
     {fd.error && <p className="error">Last update failed: {fd.error}</p>}
-    {fd.fetched_at && <p className="muted">Updated {new Date(fd.fetched_at).toLocaleString()} · refreshed every 12 hours, one request every 6.5 seconds to stay inside the free limit.</p>}
+    {fd.fetched_at && <p className="muted">Updated {new Date(fd.fetched_at).toLocaleString()}, refreshed every 12 hours, one request every 6.5 seconds to stay inside the free limit.</p>}
     {fd.configured && !fd.fetched_at && !fd.error && <p className="muted">The first update is running; the pages fill in about 5 minutes.</p>}
     {fd.competitions.length > 0 && (
       <div className="table-scroll"><table>
@@ -206,16 +205,16 @@ export const PlayerPage = ({ id }: { id: string }) => {
     <div>
       <div className="view-head">
         <div>
-          <p className="crumbs"><a href="#/">Overview</a> / <a href="#/players">Players</a> / {p.name}</p>
+          <p className="crumbs"><a href="#/players">Players</a> / {p.name}</p>
           <h1>{p.name}</h1>
-          <p className="lede">{[p.position, p.country, (p.teams ?? []).join(", ")].filter(Boolean).join(" · ")}</p>
+          <p className="lede">{[p.position, p.country, (p.teams ?? []).join(", ")].filter(Boolean).join(", ")}</p>
         </div>
       </div>
       <div className="tiles">
-        <div className="tile"><span>Matches</span><b>{fmt(sum(rows, "matches"))}</b><small>{fmt(sum(rows, "starts"))} starts · {p.seasons} season rows</small></div>
+        <div className="tile"><span>Matches</span><b>{fmt(sum(rows, "matches"))}</b><small>{fmt(sum(rows, "starts"))} starts, {p.seasons} season rows</small></div>
         <div className="tile"><span>Minutes</span><b>{fmt(min)}</b><small>in these competitions</small></div>
         <div className="tile"><span>Goals and assists</span><b>{fmt(goals)} + {fmt(sum(rows, "assists"))}</b><small>{fmt(per90(goals + sum(rows, "assists"), min), 2)} per 90</small></div>
-        <div className="tile"><span>Expected goals</span><b>{fmt(xg, 1)}</b><small>{fmt(per90(xg, min), 2)} per 90 · xA {fmt(sum(rows, "xa"), 1)}</small></div>
+        <div className="tile"><span>Expected goals</span><b>{fmt(xg, 1)}</b><small>{fmt(per90(xg, min), 2)} per 90, xA {fmt(sum(rows, "xa"), 1)}</small></div>
       </div>
       <div className="card">
         <div className="card-head"><h2>Season by season</h2><span>{rows.length}</span></div>
@@ -243,7 +242,7 @@ export const PlayerPage = ({ id }: { id: string }) => {
                     <td className="num">{s.dribbles != null ? `${fmt(s.dribbles_completed)}/${fmt(s.dribbles)}` : "–"}</td>
                     <td className="num">{fmt(s.tackles)}</td><td className="num">{fmt(s.interceptions)}</td>
                     <td className="num">{fmt(s.yellow_cards)}{s.red_cards ? ` / ${s.red_cards}` : ""}</td>
-                    <td>{sourceName(r.source)}{r.extra && <> · <button className="link" onClick={() => setOpen(open === key ? null : key)}>{open === key ? "less" : "all columns"}</button></>}</td>
+                    <td>{sourceName(r.source)}{r.extra && <>, <button className="link" onClick={() => setOpen(open === key ? null : key)}>{open === key ? "less" : "all columns"}</button></>}</td>
                   </tr>
                   {open === key && r.extra && (
                     <tr><td colSpan={16}><Extra extra={r.extra} /></td></tr>
@@ -284,14 +283,14 @@ export const TeamPage = ({ id }: { id: string }) => {
     <div>
       <div className="view-head">
         <div>
-          <p className="crumbs"><a href="#/">Overview</a> / <a href="#/teams">Teams</a> / {t.name}</p>
+          <p className="crumbs"><a href="#/teams">Teams</a> / {t.name}</p>
           <h1 className="with-crest">{t.info.crest && <img src={String(t.info.crest)} alt="" />}{t.name}</h1>
-          <p className="lede">{t.competitions.join(" · ")}</p>
-          <p className="muted">{[t.info.country, t.info.venue, t.info.founded && `founded ${t.info.founded}`, t.info.coach && `coach ${t.info.coach}`, t.info.form && `form ${t.info.form}`].filter(Boolean).join(" · ")}</p>
+          <p className="lede">{t.competitions.join(", ")}</p>
+          <p className="muted">{[t.info.country, t.info.venue, t.info.founded && `founded ${t.info.founded}`, t.info.coach && `coach ${t.info.coach}`, t.info.form && `form ${t.info.form}`].filter(Boolean).join(", ")}</p>
         </div>
       </div>
       <div className="tiles">
-        <div className="tile"><span>Record</span><b>{t.wins}-{t.draws}-{t.losses}</b><small>{fmt(mp)} matches · wins, draws, losses</small></div>
+        <div className="tile"><span>Record</span><b>{t.wins}-{t.draws}-{t.losses}</b><small>{fmt(mp)} matches: wins, draws, losses</small></div>
         <div className="tile"><span>Goals</span><b>{fmt(t.goals_for)} : {fmt(t.goals_against)}</b><small>{fmt(mp ? (t.goals_for ?? 0) / mp : null, 2)} scored per match</small></div>
         <div className="tile"><span>Expected goals</span><b>{fmt(sum(rows, "xg_for"), 1)} : {fmt(sum(rows, "xg_against"), 1)}</b><small>for and against</small></div>
         <div className="tile"><span>Possession</span><b>{fmt(avg(rows, "possession"), 1)}%</b><small>average across seasons</small></div>
