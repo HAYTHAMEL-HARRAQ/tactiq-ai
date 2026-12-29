@@ -1,17 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { Pitch } from "./charts";
 import { DrawingOverlay, DrawLayer } from "./Draw";
 import { PlayerLabels, playersAt, useVideoTracks } from "./Labels";
 import { Icon } from "./Icons";
-import { Timeline, type TlRow } from "./Timeline";
 import { moment, OWN_RADIUS, type P } from "./tactics";
 import type { Drawing, Live, LiveEntry, Segment } from "./types";
 
 type Dot = { k: number; x: number; y: number };
 
 const clock = (s: number) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, "0")}`;
-const colour = (team: number) => (team === 0 || team === 1 ? `var(--team-${team})` : "var(--muted)");
+const colour = (team: number) => (team === 0 || team === 1 ? `var(--team-${team})` : "var(--text-secondary)");
 
 const GROUPS: Record<string, string[]> = {
   "All events": [],
@@ -96,27 +95,6 @@ const Versus = ({ label, a, b, sa, sb }: { label: string; a: string; b: string; 
   );
 };
 
-/** The timeline's rows, top to bottom: what decides matches first, routine play last. */
-const ROWS: [string, string[]][] = [
-  ["Goals and shots", ["Goal", "Shot"]],
-  ["Box entries", ["Box entry"]],
-  ["Counters", ["Counter"]],
-  ["Drives past the line", ["Drive past the line", "High-impact action"]],
-  ["Recoveries", ["Recovery"]],
-  ["Interceptions", ["Interception"]],
-  ["Passes lost", ["Pass lost"]],
-  ["Passes", ["Pass", "Spotted pass", "Cross", "High pass", "Header"]],
-  ["High-intensity runs", ["High-intensity run"]],
-  ["Long possessions", ["Long spell"]],
-  ["Set plays and duels", ["Throw-in", "Free kick", "Out", "Block", "Tackle", "Carry"]],
-];
-// which filter of the Events panel lists a timeline row
-const ROW_GROUP: Record<string, string> = {
-  "Goals and shots": "Shots and the box", "Box entries": "Shots and the box", Counters: "Possessions", "Drives past the line": "Runs and drives",
-  Recoveries: "Possessions", Interceptions: "Passes", "Passes lost": "Passes", Passes: "Passes", "High-intensity runs": "Runs and drives",
-  "Long possessions": "Possessions", "Set plays and duels": "Ball actions",
-};
-
 type Side = "Match" | "Player" | "Measures" | "Events";
 
 /** Match Analysis: the video, the same moment on a 2D pitch, a timeline, and the analysis panel. */
@@ -127,7 +105,7 @@ const SHOT_NOTE: Record<string, [string, string]> = {
   wide: ["", ""],
 };
 
-export const LiveView = ({ live, video, names, match, hasSound, matchId, active = true, children }: { live: Live; video?: string; names: [string, string]; match: Segment; hasSound?: boolean | null; matchId?: number; active?: boolean; children?: ReactNode }) => {
+export const LiveView = ({ live, video, names, match, hasSound, matchId }: { live: Live; video?: string; names: [string, string]; match: Segment; hasSound?: boolean | null; matchId?: number }) => {
   const ref = useRef<HTMLVideoElement>(null);
   const [drawing, setDrawing] = useState(false);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
@@ -138,7 +116,6 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
   useEffect(() => {
     if (matchId != null && video) api.drawings(matchId).then(setDrawings).catch(() => undefined);
   }, [matchId, video]);
-  useEffect(() => { if (!active) { ref.current?.pause(); setPlaying(false); setDrawing(false); } }, [active]);
   const [t, setT] = useState(0); // seconds into the analysed clip
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -295,14 +272,6 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
     return v < 40 ? v : null;
   }, [owner, i0, live]);
 
-  const rows: TlRow[] = useMemo(() => ROWS.map(([label, of]) => ({
-    key: label, label,
-    items: live.log.flatMap((e, j) => (of.includes(e.kind) ? [{ id: String(j), start: e.t, team: e.team, colour: colour(e.team ?? -1), title: `${e.clock} ${e.kind}: ${e.text}` }] : [])),
-  })).filter((r) => r.items.length > 0), [live]);
-  const bands = shots.filter((s) => s.kind !== "wide")
-    .map((s) => ({ start: Math.max(0, shotT(s.start)), end: Math.min(total, shotT(s.end + 1)), kind: s.kind, title: (SHOT_NOTE[s.kind] ?? ["Other camera"])[0]! }))
-    .filter((b) => b.end > b.start);
-
   const past = live.log.filter((e) => e.t <= t);
   const kinds = GROUPS[group] ?? [];
   const inGroup = kinds.length ? past.filter((e) => kinds.includes(e.kind)) : past;
@@ -346,18 +315,18 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
   const inView = (tm: number) => dots.filter((d) => live.tracks[d.k]?.team === tm).length;
 
   return (
-    <>
-      <section className="stage" aria-label="Match video and pitch">
-      <div className={`stage-pair${video ? "" : " solo"}`}>
+    <div className="analysis live-view">
+      <div className="stack live-pair">
         {video && (
-          <div className="stage-pane">
-            <div className="live-head"><span>Match video</span><span className="row">{hasSound === false
-                ? <span title="This match was analysed before videos kept their sound, or it was uploaded without any">No sound in this video</span>
-                : <button className={`btn small${muted ? "" : " on"}`} onClick={soundToggle} aria-pressed={!muted}>{muted ? "Sound off" : "Sound on"}</button>}{matchId != null && <button className="btn small" onClick={() => { ref.current?.pause(); setDrawing(true); }} title="Pause and draw arrows, zones and player highlights on this frame">Draw</button>}
+          <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+            <div className="live-head"><span><span className="dot" />Match video · tracking</span><span className="row" style={{ gap: 8 }}>{hasSound === false
+                ? <span className="muted" title="This match was analysed before videos kept their sound">No sound in this video: run it again to add it</span>
+                : <button className="btn small" onClick={soundToggle} aria-pressed={!muted}>{muted ? "Sound off" : "Sound on"}</button>}{matchId != null && <button className="btn small" onClick={() => { ref.current?.pause(); setDrawing(true); }} title="Pause and draw arrows, zones and player highlights on this frame">Draw</button>}
                 {vt && vt.frames.length > 0 && <button className={`btn small${labels ? " on" : ""}`} aria-pressed={labels} onClick={() => setLabels((x) => !x)} title="Player numbers over the video">Labels</button>}
                 {labels && vt?.speed.shown && <button className={`btn small${speedOn ? " on" : ""}`} aria-pressed={speedOn} onClick={() => setSpeedOn((x) => !x)} title={`Speed estimates: ${vt.speed.rule}`}>Speed ≈</button>}
-                {labels && vt && !vt.speed.shown && <span title={vt.speed.why ?? ""}>No speeds: {vt.speed.why}</span>}
-                {drawings.length > 0 && <button className={`btn small${stopAt ? " on" : ""}`} aria-pressed={stopAt} onClick={() => setStopAt((x) => !x)} title="Pause the video at each saved drawing">Stop at drawings ({drawings.length})</button>}</span></div>
+                {labels && vt && !vt.speed.shown && <span className="muted" title={vt.speed.why ?? ""}>No speeds: {vt.speed.why}</span>}
+                {drawings.length > 0 && <button className={`btn small${stopAt ? " on" : ""}`} aria-pressed={stopAt} onClick={() => setStopAt((x) => !x)} title="Pause the video at each saved drawing">Stop at drawings ({drawings.length})</button>}
+                <span className="mono">{clock(t)} / {clock(total)}</span></span></div>
             <div className="vwrap">
               <video ref={ref} src={video} playsInline onClick={drawing ? undefined : toggle}
                 onPlay={() => { setPlaying(true); lastVideoT.current = ref.current?.currentTime ?? 0; }} onPause={() => setPlaying(false)}
@@ -373,17 +342,15 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
           </div>
         )}
 
-        <div className="stage-pane">
+        <div className="card" style={{ padding: 0, overflow: "hidden" }}>
           <div className="live-head">
-            <span className="row" style={{ gap: 14 }}>
-              {[0, 1].map((k) => <span key={k}><span className="swatch" style={{ background: colour(k) }} />{names[k]} {formationNow(k) ?? "shape unclear"}</span>)}
-            </span>
-            <span className="row">
+            <span><span className="dot" />Tactical pitch · 2D tracking, in sync</span>
+            <span className="row" style={{ gap: 6 }}>
               {([["lines", "Lines"], ["shadows", "Shadows"], ["lanes", "Lanes"], ["carrier", "Carrier"]] as const).map(([k, lab]) => (
                 <button key={k} className={`btn small${layers[k] ? " on" : ""}`} onClick={() => flip(k)} aria-pressed={layers[k]}>{lab}</button>
               ))}
-              <button className={`btn small${trails ? " on" : ""}`} onClick={() => setTrails((v) => !v)} aria-pressed={trails}>Trails</button>
-              <button className={`btn small${tilt ? " on" : ""}`} onClick={() => setTilt((v) => !v)} aria-pressed={tilt}>Tilted</button>
+              <button className="btn small" onClick={() => setTrails((v) => !v)} aria-pressed={trails}>{trails ? "Hide trails" : "Show trails"}</button>
+              <button className="btn small" onClick={() => setTilt((v) => !v)} aria-pressed={tilt}>{tilt ? "Top-down" : "Tilted"}</button>
             </span>
           </div>
           <div className="live-stage">
@@ -400,16 +367,16 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
                 ))}
                 {!noView && layers.lanes && tac.carrier && tac.lanes.map((ln) => (
                   <line key={`p${ln.to.k}`} x1={ball?.[0] ?? tac.carrier!.x} y1={ball?.[1] ?? tac.carrier!.y} x2={ln.to.x} y2={ln.to.y}
-                    stroke={ln.open ? "#f2f5f6" : "#ff8278"} strokeWidth={ln.open ? 0.4 : 0.25} strokeDasharray={ln.open ? undefined : "0.8 0.8"} opacity={ln.open ? 0.9 : 0.5} />
+                    stroke={ln.open ? "#4ade80" : "#f87171"} strokeWidth={ln.open ? 0.4 : 0.25} strokeDasharray={ln.open ? undefined : "0.8 0.8"} opacity={ln.open ? 0.9 : 0.5} />
                 ))}
                 {!noView && layers.carrier && tac.carrier && (
-                  <circle cx={tac.carrier.x} cy={tac.carrier.y} r={2.6} fill="none" stroke="var(--now)" strokeWidth={0.4} />
+                  <circle cx={tac.carrier.x} cy={tac.carrier.y} r={2.6} fill="none" stroke="var(--gold)" strokeWidth={0.4} />
                 )}
                 {[...paths.entries()].map(([k, p]) => p.length > 1 && (
                   <polyline key={`p${k}`} points={p.map((q) => q.join(",")).join(" ")} fill="none" stroke={colour(live.tracks[k]?.team ?? -1)} strokeWidth={0.35} strokeOpacity={0.45} strokeLinecap="round" />
                 ))}
                 {trail.length > 1 && (
-                  <polyline points={trail.map((p) => p.join(",")).join(" ")} fill="none" stroke="var(--now)" strokeWidth={0.45} strokeLinecap="round" opacity={0.9} />
+                  <polyline points={trail.map((p) => p.join(",")).join(" ")} fill="none" stroke="var(--gold)" strokeWidth={0.45} strokeLinecap="round" opacity={0.9} />
                 )}
                 {dots.map((d) => {
                   const tr = live.tracks[d.k] ?? { id: d.k, team: -1 };
@@ -431,32 +398,57 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
                 <span>{noView[1]}</span>
               </div>
             )}
+            <div className="formation-tags">
+              <span style={{ color: "var(--home)" }}>{names[0]} · {formationNow(0) ?? "shape unclear"}</span>
+              <span style={{ color: "var(--away)" }}>{formationNow(1) ?? "shape unclear"} · {names[1]}</span>
+            </div>
+            {!noView && (layers.lines || layers.carrier || layers.lanes) && tac.carrier && (
+              <div className="tac-readout">
+                {layers.carrier && <span><b>#{live.tracks[tac.carrier.k]?.id}</b> on the ball{carrierKmh != null ? ` · ${carrierKmh.toFixed(0)} km/h` : ""}{tac.nearestDefender != null ? ` · nearest defender ${tac.nearestDefender.toFixed(1)} m` : ""}</span>}
+                {layers.lines && (tac.blockWidth != null || tac.lineGap != null) && <span>Block width {tac.blockWidth != null ? `${tac.blockWidth.toFixed(0)} m` : "–"} · gap between lines {tac.lineGap != null ? `${tac.lineGap.toFixed(0)} m` : "–"}</span>}
+                {layers.lanes && tac.lanes.length > 0 && <span>{tac.lanes.filter((l) => l.open).length} of {tac.lanes.length} passes open</span>}
+              </div>
+            )}
+            {big && (
+              <div className="live-stat">
+                <b>{big.value}</b>
+                <span>{big.label}</span>
+              </div>
+            )}
           </div>
-          <div className="now-line">
-            {!noView && tac.carrier && layers.carrier && <span><b>#{live.tracks[tac.carrier.k]?.id}</b> on the ball{carrierKmh != null && <>, <b>{carrierKmh.toFixed(0)} km/h</b></>}{tac.nearestDefender != null && <>, nearest defender <b>{tac.nearestDefender.toFixed(1)} m</b></>}</span>}
-            {!noView && tac.carrier && layers.lines && (tac.blockWidth != null || tac.lineGap != null) && <span>Block width <b>{tac.blockWidth != null ? `${tac.blockWidth.toFixed(0)} m` : "–"}</b>, gap between lines <b>{tac.lineGap != null ? `${tac.lineGap.toFixed(0)} m` : "–"}</b></span>}
-            {!noView && tac.carrier && layers.lanes && tac.lanes.length > 0 && <span><b>{tac.lanes.filter((l) => l.open).length}</b> of {tac.lanes.length} passes open</span>}
-            {big && <span className="live-stat"><b>{big.value}</b> {big.label}</span>}
+          <div className="live-timeline">
+            <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
+              <button className="btn icon" onClick={() => step(-1)} aria-label="One frame back" title="One frame back"><Icon.back /></button>
+              <button className="btn icon" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? <Icon.pause /> : <Icon.play />}</button>
+              <button className="btn icon" onClick={() => step(1)} aria-label="One frame forward" title="One frame forward"><Icon.next /></button>
+              <b className="live-clock">{clock(t)}</b>
+              <div className="live-track" onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect();
+                seek(((e.clientX - box.left) / box.width) * total);
+              }}>
+                {shots.filter((s) => s.kind !== "wide").map((s) => {
+                  const a = Math.max(0, shotT(s.start)), b = Math.min(total, shotT(s.end + 1));
+                  return b > a && <span key={s.start} className={`shot-band ${s.kind}`} title={(SHOT_NOTE[s.kind] ?? ["Other camera"])[0]}
+                    style={{ left: `${(a / Math.max(total, 0.1)) * 100}%`, width: `${((b - a) / Math.max(total, 0.1)) * 100}%` }} />;
+                })}
+                <div className="live-progress" style={{ width: `${(t / Math.max(total, 0.1)) * 100}%` }} />
+                {live.log.filter((e) => !["High-intensity run", "Possession", "After the loss"].includes(e.kind)).map((e, j) => (
+                  <i key={j} title={`${e.clock} ${e.kind}: ${e.text}`} style={{ left: `${(e.t / Math.max(total, 0.1)) * 100}%`, background: colour(e.team ?? -1) }} />
+                ))}
+              </div>
+              <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Speed">
+                {[0.25, 0.5, 1, 2, 4].map((s) => <option key={s} value={s}>{s}x</option>)}
+              </select>
+            </div>
+            <p className="muted" style={{ margin: "8px 0 0" }}>
+              {live.tracks.length} tracks · {live.log.length} events · {live.fps} positions a second.
+              {shots.length > 1 && ` ${shots.length} camera shots: grey stretches are close-ups and other cameras, striped ones are replays.`} Click a player for their numbers.
+            </p>
           </div>
         </div>
       </div>
-      <div className="transport">
-        <button className="btn icon" onClick={() => step(-1)} aria-label="One frame back" title="One frame back"><Icon.back /></button>
-        <button className="btn icon primary" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? <Icon.pause /> : <Icon.play />}</button>
-        <button className="btn icon" onClick={() => step(1)} aria-label="One frame forward" title="One frame forward"><Icon.next /></button>
-        <span className="live-clock">{clock(t)} <small>/ {clock(total)}</small></span>
-        <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Speed">
-          {[0.25, 0.5, 1, 2, 4].map((s) => <option key={s} value={s}>{s}x</option>)}
-        </select>
-        <span className="muted">
-          {bands.length > 0 ? "Grey: close-ups and other cameras. Striped: replays. " : ""}Click a mark to go there, or a player on the pitch for their numbers.
-        </span>
-      </div>
-      <Timeline rows={rows} dur={total} now={t} bands={bands} onSeek={seek} onItem={(_, s) => seek(s - 1)} onRow={(k) => { setGroup(ROW_GROUP[k] ?? "All events"); setSide("Events"); }} />
-      </section>
 
-      <div className="below">
-      <aside className="card">
+      <aside className="card panel-sticky">
         <div className="seg" role="tablist" aria-label="Analysis panel">
           {(["Match", "Player", "Measures", "Events"] as Side[]).map((s) => (
             <button key={s} role="tab" aria-selected={side === s} onClick={() => setSide(s)}>{s}</button>
@@ -465,7 +457,12 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
 
         {side === "Match" && (
           <>
-            <div className="versus-head"><span><span className="swatch" style={{ background: colour(0) }} />{names[0]}</span><span>{names[1]}<span className="swatch" style={{ background: colour(1), margin: "0 0 0 6px" }} /></span></div>
+            <div className="kpis">
+              <div className="kpi"><span>Possession</span><b>{fmt(T0.possession_pct)}% <span style={{ color: "var(--faint)", fontWeight: 500 }}>/</span> {fmt(T1.possession_pct)}%</b><small>whole clip</small></div>
+              <div className="kpi"><span>Players on the pitch</span><b>{dots.length}</b><small>{inView(0)} v {inView(1)} in view now</small></div>
+              <div className="kpi"><span>Distance covered</span><b>{fmt((T0.distance_m + T1.distance_m) / 1000, 1, " km")}</b><small>both teams</small></div>
+              <div className="kpi"><span>Players tracked</span><b>{live.tracks.length}</b><small>over the clip</small></div>
+            </div>
             <Versus label="Possession" a={`${fmt(T0.possession_pct)}%`} b={`${fmt(T1.possession_pct)}%`} sa={T0.possession_pct} sb={T1.possession_pct} />
             <Versus label="Pass accuracy" a={`${fmt(T0.passing?.completion_pct)}%`} b={`${fmt(T1.passing?.completion_pct)}%`} sa={T0.passing?.completion_pct} sb={T1.passing?.completion_pct} />
             <Versus label="Passes completed" a={String(T0.passing?.completed ?? "–")} b={String(T1.passing?.completed ?? "–")} sa={T0.passing?.completed} sb={T1.passing?.completed} />
@@ -474,27 +471,25 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
             <Versus label="Top speed (km/h)" a={fmt(T0.top_speed_kmh, 1)} b={fmt(T1.top_speed_kmh, 1)} />
             <Versus label="Formation now" a={formationNow(0) ?? "–"} b={formationNow(1) ?? "–"} />
             <Versus label="Space now (m²)" a={fmt(hullNow(0))} b={fmt(hullNow(1))} sa={hullNow(0)} sb={hullNow(1)} />
-            <Versus label="Players in view now" a={String(inView(0))} b={String(inView(1))} sa={inView(0)} sb={inView(1)} />
-            <p className="muted" style={{ margin: "10px 0 0" }}>{fmt((T0.distance_m + T1.distance_m) / 1000, 1, " km")} covered by both teams. {live.tracks.length} player tracks and {live.log.length} events, {live.fps} positions a second.</p>
           </>
         )}
 
         {side === "Player" && (
           pickedTrack ? (
             <>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <h2><span className="swatch" style={{ background: colour(pickedTrack.team) }} />Player #{pickedTrack.id}</h2>
+              <div className="card-head">
+                <h2><span className="swatch" style={{ background: colour(pickedTrack.team) }} />Track #{pickedTrack.id}</h2>
                 <button className="btn small" onClick={() => setPicked(null)}>Clear</button>
               </div>
-              <p className="muted">{pickedTrack.team === 0 || pickedTrack.team === 1 ? names[pickedTrack.team] : "No team (referee or unsure)"}{pickedRun ? `, ${(pickedRun.seconds / 60).toFixed(1)} min tracked` : ""}</p>
+              <p className="muted">{pickedTrack.team === 0 || pickedTrack.team === 1 ? names[pickedTrack.team] : "No team (referee or unsure)"}{pickedRun ? ` · ${(pickedRun.seconds / 60).toFixed(1)} min tracked` : ""}</p>
               <div className="kpis">
                 <div className="kpi"><span>Distance so far</span><b>{fmt(run?.dist, 0, " m")}</b><small>up to {clock(t)}</small></div>
                 <div className="kpi"><span>Speed now</span><b>{fmt(run?.kmh, 1)}</b><small>km/h</small></div>
                 <div className="kpi"><span>Distance, whole clip</span><b>{fmt(pickedRun?.distance_m, 0, " m")}</b><small>{fmt(pickedRun?.m_per_min, 0)} m a minute</small></div>
                 <div className="kpi"><span>Top speed</span><b>{fmt(pickedRun?.top_speed_kmh, 1)}</b><small>km/h</small></div>
               </div>
-              <Versus label="Sprints, high-speed metres" a={String(pickedRun?.sprints ?? "–")} b={fmt(pickedRun?.hsr_m, 0)} />
-              <Versus label="Passes made, completed" a={String(pickedPasses.length)} b={String(pickedPasses.filter((p) => p.complete).length)} />
+              <Versus label="Sprints · high-speed m" a={String(pickedRun?.sprints ?? "–")} b={fmt(pickedRun?.hsr_m, 0)} />
+              <Versus label="Passes made · completed" a={String(pickedPasses.length)} b={String(pickedPasses.filter((p) => p.complete).length)} />
               <Versus label="Passes received" a={String(pickedGot)} b="" />
               <p className="muted" style={{ marginTop: 10 }}>A track is one player as the tracker followed them; a player who leaves the picture may come back as a new track.</p>
             </>
@@ -512,7 +507,7 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
                 const b = soFar(past, 1, hullNow(1));
                 return a.map((r, j) => (
                   <tr key={r.name}>
-                    <td>{r.name}<div className="muted" style={{ fontSize: 12 }}>{r.note === b[j]?.note ? r.note : `${r.note}; ${b[j]?.note ?? ""}`}</div></td>
+                    <td>{r.name}<div className="muted" style={{ fontSize: 12 }}>{r.note === b[j]?.note ? r.note : `${r.note} · ${b[j]?.note ?? ""}`}</div></td>
                     <td className="num">{r.value}</td>
                     <td className="num">{b[j]?.value}</td>
                   </tr>
@@ -533,14 +528,12 @@ export const LiveView = ({ live, video, names, match, hasSound, matchId, active 
             {inGroup.length === 0 ? <div className="empty-note">Nothing yet. Press play.</div> : inGroup.slice(-14).reverse().map((e, j) => (
               <div key={`${e.frame}-${j}`} className={`event ${e === current ? "active" : ""}`} onClick={() => seek(e.t - 1)} style={{ cursor: "pointer" }}>
                 <span>{e.clock}</span>
-                <span><span className="swatch" style={{ background: colour(e.team ?? -1) }} /><b>{e.kind}</b> {e.text}</span>
+                <span><span className="swatch" style={{ background: colour(e.team ?? -1) }} /><b>{e.kind}</b> · {e.text}</span>
               </div>
             ))}
           </>
         )}
       </aside>
-      {children}
-      </div>
-    </>
+    </div>
   );
 };

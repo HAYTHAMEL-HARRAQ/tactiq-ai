@@ -112,7 +112,7 @@ export const GlobalSearch = ({ matches }: { matches: MatchRow[] }) => {
   const mine = q.trim() ? matches.filter((m) => `${m.title} ${m.teams.join(" ")}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 4) : [];
   const items = useMemo(() => [
     ...(hits?.teams ?? []).map((t) => ({ href: `#/teams/${t.id}`, icon: t.crest, title: t.name, sub: t.competition?.name ?? "" })),
-    ...(hits?.competitions ?? []).map((c) => ({ href: `#/competitions/${c.code}`, icon: c.emblem, title: c.name, sub: `Competition, ${c.season}` })),
+    ...(hits?.competitions ?? []).map((c) => ({ href: `#/competitions/${c.code}`, icon: c.emblem, title: c.name, sub: `Competition · ${c.season}` })),
     ...mine.map((m) => ({ href: `#/match/${m.id}`, icon: "", title: m.title, sub: "Your analysed match" })),
   ], [hits, mine]);
 
@@ -181,7 +181,7 @@ export const TeamsHome = () => {
       {list.map((c) => (
         <a key={c.code} className="comp-card" href={`#/competitions/${c.code}`}>
           <Crest src={c.emblem} size={40} />
-          <span><b>{c.name}</b><small>{[c.area, c.season, c.matchday ? `matchday ${c.matchday}` : ""].filter(Boolean).join(", ")}</small></span>
+          <span><b>{c.name}</b><small>{[c.area, c.season, c.matchday ? `matchday ${c.matchday}` : ""].filter(Boolean).join(" · ")}</small></span>
           {c.live > 0 && <span className="live-dot">{c.live} live</span>}
         </a>
       ))}
@@ -191,7 +191,8 @@ export const TeamsHome = () => {
     <div>
       <div className="view-head">
         <div>
-                    <h1>Teams and fixtures</h1>
+          <p className="crumbs"><a href="#/">Overview</a> / Teams</p>
+          <h1>Teams and fixtures</h1>
           <p className="lede">Pick a competition for its table and fixtures, or search any club in the bar at the top.</p>
         </div>
       </div>
@@ -252,7 +253,7 @@ export const CompetitionPage = ({ code }: { code: string }) => {
         <div>
           <p className="crumbs"><a href="#/teams">Teams</a> / {c.name}</p>
           <h1>{c.name}</h1>
-          <p className="muted">{[c.area, c.season, c.matchday ? `matchday ${c.matchday}` : ""].filter(Boolean).join(", ")}</p>
+          <p className="muted">{[c.area, c.season, c.matchday ? `matchday ${c.matchday}` : ""].filter(Boolean).join(" · ")}</p>
         </div>
       </div>
       <Tabs tabs={[["table", "Table"], ["fixtures", "Fixtures and results"]]} value={tab} onChange={setTab} />
@@ -281,7 +282,7 @@ export const CompetitionPage = ({ code }: { code: string }) => {
           )}
         </div>
       )}
-      <p className="muted credit">Data: <a href="https://www.football-data.org" target="_blank" rel="noreferrer">football-data.org</a>, scores are delayed on the free plan</p>
+      <p className="muted credit">Data: <a href="https://www.football-data.org" target="_blank" rel="noreferrer">football-data.org</a> · scores are delayed on the free plan</p>
     </div>
   );
 };
@@ -309,10 +310,10 @@ export const ClubPage = ({ id }: { id: number }) => {
           <p className="crumbs"><a href="#/teams">Teams</a>{lg && <> / <a href={`#/competitions/${lg.competition.code}`}>{lg.competition.name}</a></>} / {t.short}</p>
           <h1>{t.name}</h1>
           <p className="club-meta">
-            {lg && <a href={`#/competitions/${lg.competition.code}`}><Crest src={lg.competition.emblem} size={16} />{ordinal(lg.row.position)} in {lg.competition.name}{lg.group ? `, ${lg.group}` : ""}, {lg.row.points} pts</a>}
+            {lg && <a href={`#/competitions/${lg.competition.code}`}><Crest src={lg.competition.emblem} size={16} />{ordinal(lg.row.position)} in {lg.competition.name}{lg.group ? ` · ${lg.group}` : ""} · {lg.row.points} pts</a>}
             {t.form.length > 0 && <Form form={t.form} />}
           </p>
-          <p className="muted">{[t.info.country, t.info.venue, t.info.founded && `founded ${t.info.founded}`, t.info.coach && `coach ${t.info.coach}`].filter(Boolean).join(", ")}</p>
+          <p className="muted">{[t.info.country, t.info.venue, t.info.founded && `founded ${t.info.founded}`, t.info.coach && `coach ${t.info.coach}`].filter(Boolean).join(" · ")}</p>
         </div>
       </div>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
@@ -355,7 +356,7 @@ export const ClubPage = ({ id }: { id: number }) => {
       {tab === "table" && (t.standings.length === 0 ? <div className="card"><div className="empty-note">No table.</div></div> :
         t.standings.map((s, i) => (
           <div className="card" key={i}>
-            <div className="card-head"><h2>{s.competition.name}{s.group ? `, ${s.group}` : ""}</h2><a className="link" href={`#/competitions/${s.competition.code}`}>Full table</a></div>
+            <div className="card-head"><h2>{s.competition.name}{s.group ? ` · ${s.group}` : ""}</h2><a className="link" href={`#/competitions/${s.competition.code}`}>Full table</a></div>
             <Table rows={s.nearby} highlight={t.id ?? undefined} />
           </div>
         )))}
@@ -365,7 +366,7 @@ export const ClubPage = ({ id }: { id: number }) => {
           <tbody>{t.squad.map((p) => <tr key={p.name}><td><a href={`#/players/${slug(p.name)}`}>{p.name}</a></td><td>{p.position}</td><td>{p.nationality}</td><td className="muted">{p.date_of_birth}</td></tr>)}</tbody>
         </table></div></div>
       )}
-      <p className="muted credit">Data: <a href="https://www.football-data.org" target="_blank" rel="noreferrer">football-data.org</a>, scores are delayed on the free plan</p>
+      <p className="muted credit">Data: <a href="https://www.football-data.org" target="_blank" rel="noreferrer">football-data.org</a> · scores are delayed on the free plan</p>
     </div>
   );
 };

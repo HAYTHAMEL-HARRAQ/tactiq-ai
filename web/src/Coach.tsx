@@ -14,13 +14,13 @@ type Row<T> = [string, (t: T) => string, string?];
 
 const Table = <T,>({ teams, names, rows }: { teams: Record<TeamKey, T>; names: [string, string]; rows: Row<T>[] }) => (
   <div className="table-scroll">
-    <table className="duo">
+    <table>
       <thead><tr><th>Measure</th>{KEYS.map((k) => <th key={k} style={{ textAlign: "right" }}><span className="swatch" style={{ background: tv(k) }} />{names[Number(k) as 0 | 1]}</th>)}</tr></thead>
       <tbody>
         {rows.map(([label, get, help]) => (
           <tr key={label} title={help}>
-            <td className={label.startsWith("  ") ? "sub" : undefined}>{label.trim()}{help && <small className="muted" style={{ display: "block" }}>{help}</small>}</td>
-            {KEYS.map((k) => <td key={k} className="num">{get(teams[k])}</td>)}
+            <td>{label}{help && <small className="muted" style={{ display: "block" }}>{help}</small>}</td>
+            {KEYS.map((k) => <td key={k} style={{ textAlign: "right" }} className="mono">{get(teams[k])}</td>)}
           </tr>
         ))}
       </tbody>
@@ -44,7 +44,7 @@ const LaneBars = ({ counts, colour }: { counts: Record<string, number>; colour: 
         return (
           <div className="bar-row" key={k}>
             <span>{k.charAt(0).toUpperCase() + k.slice(1)}: {n}{total ? ` (${Math.round(pct)}%)` : ""}</span>
-            <div><div style={{ width: `${pct}%`, background: colour }} /></div>
+            <div style={{ background: "var(--bg-2)", borderRadius: 4, height: 10 }}><div style={{ width: `${pct}%`, background: colour, height: 10, borderRadius: 4 }} /></div>
           </div>
         );
       })}
@@ -75,7 +75,7 @@ export const PressingTab = ({ d, names }: { d: Analysis; names: [string, string]
                     {([["back_x", "Back"], ["mid_x", "Mid"], ["front_x", "Front"]] as const).map(([key, lab]) => b.draw[key] != null && (
                       <g key={key}>
                         <line x1={b.draw[key]!} x2={b.draw[key]!} y1={b.draw.y0} y2={b.draw.y1} stroke={c} strokeWidth={0.6} strokeDasharray={key === "mid_x" ? "1.2 0.8" : undefined} />
-                        <text x={b.draw[key]! + 0.6} y={b.draw.y0 - 0.8} fontSize={2} fill="var(--pitch-ink)">{lab}</text>
+                        <text x={b.draw[key]! + 0.6} y={b.draw.y0 - 0.8} fontSize={2} fill="#fff">{lab}</text>
                       </g>
                     ))}
                   </g>
@@ -85,23 +85,23 @@ export const PressingTab = ({ d, names }: { d: Analysis; names: [string, string]
                   return (
                     <g key={`l${i}`}>
                       <title>{`Ball lost ${clock(x.t)} in the ${x.half === "own" ? "own" : "opponent's"} half${x.regained_s != null ? `, won back in ${x.regained_s} s` : ", not won back in play"}`}</title>
-                      <path d={`M${x.x - 1},${x.y - 1}L${x.x + 1},${x.y + 1}M${x.x + 1},${x.y - 1}L${x.x - 1},${x.y + 1}`} stroke={fast ? "var(--good)" : "var(--pitch-ink)"} strokeWidth={0.55} />
+                      <path d={`M${x.x - 1},${x.y - 1}L${x.x + 1},${x.y + 1}M${x.x + 1},${x.y - 1}L${x.x - 1},${x.y + 1}`} stroke={fast ? "var(--accent)" : "#fff"} strokeWidth={0.55} />
                     </g>
                   );
                 })}
                 {pr.breaks.filter((x) => x.against === tm).map((x, i) => (
                   <g key={`b${i}`}>
                     <title>{`${clock(x.t)}: ${names[x.team as 0 | 1]} beat the press with a ${x.how} through the ${x.lane}`}</title>
-                    <line x1={x.x0} y1={x.y0} x2={x.x1} y2={x.y1} stroke="var(--critical)" strokeWidth={0.6} />
-                    <polygon points={arrowHead(x.x0, x.y0, x.x1, x.y1)} fill="var(--critical)" />
+                    <line x1={x.x0} y1={x.y0} x2={x.x1} y2={x.y1} stroke="var(--live)" strokeWidth={0.6} />
+                    <polygon points={arrowHead(x.x0, x.y0, x.x1, x.y1)} fill="var(--live)" />
                   </g>
                 ))}
               </Pitch>
               <div className="legend" style={{ marginTop: 6 }}>
                 <span><span className="swatch" style={{ background: c }} />median block (back, mid and front lines)</span>
-                <span className="won">✕ ball lost, won back in 5 s</span>
+                <span style={{ color: "var(--accent)" }}>✕ ball lost, won back in 5 s</span>
                 <span>✕ ball lost, not won back fast</span>
-                <span className="beat">→ opponent beats the press</span>
+                <span style={{ color: "var(--live)" }}>→ opponent beats the press</span>
               </div>
             </div>
           );
@@ -178,9 +178,9 @@ export const BuildUpTab = ({ d, names }: { d: Analysis; names: [string, string] 
           const c = tv(k);
           return (
             <div className="card" key={k}>
-              <div className="card-head"><h2>{names[tm as 0 | 1]}: getting into the final third</h2><span>{t.final_third_entries.count} entries, {t.box_entries.count} into the box</span></div>
+              <div className="card-head"><h2>{names[tm as 0 | 1]}: getting into the final third</h2><span>{t.final_third_entries.count} entries · {t.box_entries.count} into the box</span></div>
               <Pitch label={`${names[tm as 0 | 1]}: final-third and box entries`}>
-                <line x1={tm === 0 ? 70 : 35} x2={tm === 0 ? 70 : 35} y1={0} y2={68} stroke="var(--pitch-ink)" strokeOpacity={0.45} strokeWidth={0.3} strokeDasharray="1 1" />
+                <line x1={tm === 0 ? 70 : 35} x2={tm === 0 ? 70 : 35} y1={0} y2={68} stroke="#fff" strokeOpacity={0.5} strokeWidth={0.3} strokeDasharray="1 1" />
                 {bu.entries.filter((e) => e.team === tm).map((e, i) => (
                   <g key={i}>
                     <title>{`${clock(e.t)}: into the ${e.kind === "box" ? "box" : "final third"} by a ${e.how} down the ${e.lane}`}</title>
@@ -270,7 +270,7 @@ export const PlayersTab = ({ d, names }: { d: Analysis; names: [string, string] 
   };
   return (
     <div className="stack">
-      <div className="kpis">
+      <div className="kpis" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
         {kpi("distance_m", "Most distance", " m")}
         {kpi("sprints", "Most sprints", "")}
         {kpi("passes_completed", "Most passes completed", "")}
@@ -298,7 +298,7 @@ export const PlayersTab = ({ d, names }: { d: Analysis; names: [string, string] 
                   {PCOLS.map((c) => {
                     const v = r[c.key] as number | null;
                     const unsure = c.key === "top_speed_kmh" && !r.top_speed_reliable;
-                    return <td key={c.key} style={{ textAlign: "right", opacity: unsure ? 0.55 : 1 }} title={unsure ? "followed for under a minute: a rough estimate" : undefined}>{fmt(v, "", c.digits ?? 0)}</td>;
+                    return <td key={c.key} className="mono" style={{ textAlign: "right", opacity: unsure ? 0.55 : 1 }} title={unsure ? "followed for under a minute: a rough estimate" : undefined}>{fmt(v, "", c.digits ?? 0)}</td>;
                   })}
                 </tr>
               ))}

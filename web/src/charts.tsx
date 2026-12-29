@@ -28,7 +28,7 @@ export const Pitch = ({ children, label }: { children?: ReactNode; label: string
   );
   return (
     <svg viewBox={`-2 -2 ${L + 4} ${W + 4}`} role="img" aria-label={label} style={{ width: "100%", display: "block" }}>
-      <rect x={-2} y={-2} width={L + 4} height={W + 4} fill="var(--pitch)" />
+      <rect x={-2} y={-2} width={L + 4} height={W + 4} fill="var(--pitch)" rx={1.5} />
       {Array.from({ length: 6 }, (_, i) => (
         <rect key={i} x={(i * 2 + 1) * (L / 12)} y={0} width={L / 12} height={W} fill="var(--pitch-stripe)" />
       ))}
@@ -48,7 +48,7 @@ export const Pitch = ({ children, label }: { children?: ReactNode; label: string
 
 const SEQ = ["--seq-0", "--seq-1", "--seq-2", "--seq-3", "--seq-4", "--seq-5", "--seq-6", "--seq-7"];
 
-/** Share of time spent in each cell (rows = width, columns = length). One green ramp. */
+/** Share of time spent in each cell (rows = width, columns = length). One blue ramp. */
 export const Heatmap = ({ grid, name }: { grid: number[][]; name: string }) => {
   const t = useTip();
   const rows = grid.length;
@@ -71,7 +71,7 @@ export const Heatmap = ({ grid, name }: { grid: number[][]; name: string }) => {
               height={ch}
               fill={`var(${SEQ[step(v)]})`}
               opacity={v > 0 ? 0.92 : 0}
-              onMouseMove={(e) => t.show(e, <>{(v * 100).toFixed(1)}% of the time, {name}</>)}
+              onMouseMove={(e) => t.show(e, <>{(v * 100).toFixed(1)}% of {name}' time</>)}
               onMouseLeave={t.hide}
             />
           )),
@@ -122,7 +122,7 @@ export const PassNetwork = ({ net, team, name }: { net: Network; team: TeamKey; 
         })}
         {net.nodes.map((n) => (
           <g key={n.id} onMouseMove={(e) => t.show(e, nodeTip(n))} onMouseLeave={t.hide}>
-            <circle cx={n.x} cy={n.y} r={1.4 + (1.8 * n.touches) / maxT} fill={teamVar(team)} stroke="#fff" strokeWidth={0.4} />
+            <circle cx={n.x} cy={n.y} r={1.4 + (1.8 * n.touches) / maxT} fill={teamVar(team)} stroke="var(--pitch)" strokeWidth={0.4} />
             <circle cx={n.x} cy={n.y} r={4} fill="transparent" />
           </g>
         ))}
@@ -143,7 +143,7 @@ export const AveragePositions = ({ pos, names }: { pos: Record<TeamKey, Avg[]>; 
         {(["0", "1"] as TeamKey[]).map((k) =>
           pos[k].map((p) => (
             <g key={`${k}-${p.id}`} onMouseMove={(e) => t.show(e, <>{names[Number(k) as 0 | 1]}, track {p.id}<br />seen in {p.frames} frames</>)} onMouseLeave={t.hide}>
-              <circle cx={p.x} cy={p.y} r={1.6} fill={teamVar(k)} stroke="#fff" strokeWidth={0.4} />
+              <circle cx={p.x} cy={p.y} r={1.6} fill={teamVar(k)} stroke="var(--pitch)" strokeWidth={0.4} />
               <circle cx={p.x} cy={p.y} r={3.5} fill="transparent" />
             </g>
           )),
@@ -166,14 +166,14 @@ export const PossessionBar = ({ a, b, names }: { a: number; b: number; names: [s
   const total = a + b || 1;
   const pa = (a / total) * 100;
   return (
-    <div role="img" aria-label={`Possession: ${names[0]} ${a}%, ${names[1]} ${b}%`}>
-      <div className="poss-label">
-        <span><b>{a.toFixed(0)}%</b> {names[0]}</span>
-        <span>{names[1]} <b>{b.toFixed(0)}%</b></span>
+    <div>
+      <div style={{ display: "flex", gap: 2, height: 22 }} role="img" aria-label={`Possession ${names[0]} ${a}%, ${names[1]} ${b}%`}>
+        <div style={{ width: `${pa}%`, background: "var(--team-0)", borderRadius: "4px 0 0 4px" }} />
+        <div style={{ flex: 1, background: "var(--team-1)", borderRadius: "0 4px 4px 0" }} />
       </div>
-      <div className="poss" style={{ height: 10 }}>
-        <i style={{ width: `${pa}%`, background: "var(--team-0)" }} />
-        <i style={{ flex: 1, background: "var(--team-1)" }} />
+      <div className="row" style={{ justifyContent: "space-between", marginTop: 4, fontSize: 14 }}>
+        <span><span className="swatch" style={{ background: "var(--team-0)" }} />{names[0]} {a.toFixed(0)}%</span>
+        <span>{names[1]} {b.toFixed(0)}%<span className="swatch" style={{ background: "var(--team-1)", marginLeft: 6, marginRight: 0 }} /></span>
       </div>
     </div>
   );
@@ -185,8 +185,8 @@ export const EventPitch = ({ ev, names }: { ev: MatchEvent | null; names: [strin
     {ev && (
       <g>
         <circle cx={ev.x} cy={ev.y} r={4} fill={teamVar(ev.team)} opacity={0.2} />
-        <circle cx={ev.x} cy={ev.y} r={1.6} fill={teamVar(ev.team)} stroke="#fff" strokeWidth={0.4} />
-        <text x={L / 2} y={W + 1.6} textAnchor="middle" fontSize={2.6} fill="var(--muted)">
+        <circle cx={ev.x} cy={ev.y} r={1.6} fill={teamVar(ev.team)} stroke="var(--pitch)" strokeWidth={0.4} />
+        <text x={L / 2} y={W + 1.6} textAnchor="middle" fontSize={2.6} fill="var(--text-secondary)">
           {ev.clock} {names[ev.team]}
         </text>
       </g>
@@ -218,8 +218,8 @@ export const Replay = ({ frames, fps, nHome }: { frames: (number | null)[][]; fp
   return (
     <div>
       <Pitch label="Replay of tracked positions">
-        {dots.map((d, j) => <circle key={j} cx={d.x} cy={d.y} r={1.3} fill={teamVar(d.k)} stroke="#fff" strokeWidth={0.3} />)}
-        {bx != null && by != null && <circle cx={bx} cy={by} r={0.9} fill="#fff" stroke="var(--pitch-ink)" strokeWidth={0.35} />}
+        {dots.map((d, j) => <circle key={j} cx={d.x} cy={d.y} r={1.3} fill={teamVar(d.k)} stroke="var(--pitch)" strokeWidth={0.3} />)}
+        {bx != null && by != null && <circle cx={bx} cy={by} r={0.8} fill="var(--text-primary)" />}
       </Pitch>
       <div className="row" style={{ marginTop: 8 }}>
         <button className="btn" onClick={() => setPlaying((p) => !p)}>{playing ? "Pause" : "Play"}</button>
@@ -253,7 +253,7 @@ export const ActionsPitch = ({ acts, team, name }: { acts: Actions; team: TeamKe
       <Pitch label={`${name}: drives, shots and recoveries`}>
         {acts.recoveries.filter((r) => r.team === tm).map((r, i) => (
           <g key={`r${i}`} onMouseMove={(e) => t.show(e, <><b>Recovery {clock(r.t)}</b>, track {r.track_id}<br />{r.opponents_ahead} opponents and {r.team_mates_ahead} team-mates ahead of the ball<br />{r.advantageous ? "Advantageous" : "Not advantageous"}</>)} onMouseLeave={t.hide}>
-            <circle cx={r.x} cy={r.y} r={1.1} fill={r.advantageous ? c : "var(--pitch-hole)"} stroke={c} strokeWidth={0.45} />
+            <circle cx={r.x} cy={r.y} r={1.1} fill={r.advantageous ? c : "var(--pitch)"} stroke={c} strokeWidth={0.45} />
             <circle cx={r.x} cy={r.y} r={3} fill="transparent" />
           </g>
         ))}
@@ -266,8 +266,8 @@ export const ActionsPitch = ({ acts, team, name }: { acts: Actions; team: TeamKe
         ))}
         {acts.shots.filter((s) => s.team === tm).map((s, i) => (
           <g key={`s${i}`} onMouseMove={(e) => t.show(e, <><b>Shot {clock(s.t)}</b>{s.track_id != null && <>, track {s.track_id}</>}<br />{s.outcome}</>)} onMouseLeave={t.hide}>
-            <polygon points={diamond(s.x, s.y, 1.8)} stroke="var(--pitch-ink)" strokeWidth={0.4}
-              fill={s.outcome === "goal" ? "var(--pitch-ink)" : s.outcome === "saved" ? c : "var(--pitch-hole)"} />
+            <polygon points={diamond(s.x, s.y, 1.8)} stroke="var(--text-primary)" strokeWidth={0.4}
+              fill={s.outcome === "goal" ? "var(--text-primary)" : s.outcome === "saved" ? c : "var(--pitch)"} />
             <circle cx={s.x} cy={s.y} r={3.5} fill="transparent" />
           </g>
         ))}
@@ -276,9 +276,9 @@ export const ActionsPitch = ({ acts, team, name }: { acts: Actions; team: TeamKe
         <span><svg width="22" height="10" aria-hidden><line x1="1" y1="5" x2="16" y2="5" stroke={c} strokeWidth="2" /><polygon points="21,5 15,1.5 15,8.5" fill={c} /></svg> drive past the line</span>
         <span><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4.5" fill={c} /></svg> recovery, advantageous</span>
         <span><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4" fill="none" stroke={c} strokeWidth="1.5" /></svg> recovery, not</span>
-        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill="var(--pitch-ink)" /></svg> goal</span>
-        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill={c} stroke="var(--pitch-ink)" /></svg> saved</span>
-        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill="none" stroke="var(--pitch-ink)" /></svg> blocked or wide</span>
+        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill="var(--text-primary)" /></svg> goal</span>
+        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill={c} stroke="var(--text-primary)" /></svg> saved</span>
+        <span><svg width="12" height="12" aria-hidden><polygon points="6,1 11,6 6,11 1,6" fill="none" stroke="var(--text-primary)" /></svg> blocked or wide</span>
       </div>
       {t.view}
     </div>

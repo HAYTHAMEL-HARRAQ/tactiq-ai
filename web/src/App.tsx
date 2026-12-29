@@ -38,14 +38,14 @@ const useMatches = () => {
 };
 
 const NAV = [
-  { href: "#/", label: "Overview", on: (h: string) => h === "#/" || h === "#" },
-  { href: "#/matches", label: "Match analysis", on: (h: string) => /^#\/(matches|match\/|upload)/.test(h) },
-  { href: "#/playlists", label: "Playlists", on: (h: string) => h.startsWith("#/playlists") },
-  { href: "#/scouting", label: "Scouting", on: (h: string) => h.startsWith("#/scouting") },
-  { href: "#/players", label: "Players", on: (h: string) => h.startsWith("#/players") },
-  { href: "#/teams", label: "Teams", on: (h: string) => h.startsWith("#/teams") || h.startsWith("#/competitions") },
-  { href: "#/analytics", label: "Analytics", on: (h: string) => h.startsWith("#/analytics") },
-  { href: "#/projects", label: "Projects", on: (h: string) => h.startsWith("#/projects") },
+  { href: "#/", label: "Overview", icon: Icon.overview, on: (h: string) => h === "#/" || h === "#" },
+  { href: "#/matches", label: "Match Analysis", icon: Icon.match, on: (h: string) => /^#\/(matches|match\/|upload)/.test(h) },
+  { href: "#/playlists", label: "Clips & playlists", icon: Icon.clips, on: (h: string) => h.startsWith("#/playlists") },
+  { href: "#/scouting", label: "Scouting", icon: Icon.scout, on: (h: string) => h.startsWith("#/scouting") },
+  { href: "#/players", label: "Players", icon: Icon.players, on: (h: string) => h.startsWith("#/players") },
+  { href: "#/teams", label: "Teams", icon: Icon.teams, on: (h: string) => h.startsWith("#/teams") || h.startsWith("#/competitions") },
+  { href: "#/analytics", label: "Analytics", icon: Icon.analytics, on: (h: string) => h.startsWith("#/analytics"), soon: true },
+  { href: "#/projects", label: "Projects", icon: Icon.projects, on: (h: string) => h.startsWith("#/projects"), soon: true },
 ];
 
 export const App = () => {
@@ -71,32 +71,37 @@ export const App = () => {
   else page = <Dashboard rows={rows} error={error} />;
 
   return (
-    <>
-      <header className="bar">
+    <div className="shell">
+      <aside className="sidebar">
         <a className="brand" href="#/" aria-label="TACTIQ AI home">
-          <Mark />
-          <span className="brand-word">TACTIQ <span>AI</span></span>
+          <span className="brand-mark">TQ</span>
+          <span className="brand-word">TACTIQ <b>AI</b></span>
         </a>
         <nav className="nav" aria-label="Main">
-          {NAV.map((n) => <a key={n.href} href={n.href} className={n.on(hash) ? "active" : ""} aria-current={n.on(hash) ? "page" : undefined}>{n.label}</a>)}
+          <span className="nav-label">Workspace</span>
+          {NAV.map((n) => (
+            <a key={n.href} href={n.href} className={n.on(hash) ? "active" : ""}>
+              <n.icon />
+              {n.label}
+              {n.soon && <span className="soon">next</span>}
+            </a>
+          ))}
         </nav>
-        <div className="bar-end">
-          <GlobalSearch matches={rows} />
-          <a className="btn" href="#/upload" aria-label="Upload a match"><Icon.plus /><span className="btn-word">Upload match</span></a>
+        <div className="side-foot">
+          <b>Football video in, tactical analysis out.</b>
+          Tracking, nine match measures, clips, pressing, build-up and scouting for coaches.
         </div>
-      </header>
-      <main className={match ? "app wide" : "app"}>
-        <ServerStatus />
-        {page}
-      </main>
-    </>
+      </aside>
+      <div>
+        <header className="topbar">
+          <GlobalSearch matches={rows} />
+          <a className="btn primary" href="#/upload"><Icon.plus />Analyze new match</a>
+        </header>
+        <main className="app">
+          <ServerStatus />
+          {page}
+        </main>
+      </div>
+    </div>
   );
 };
-
-/** The centre circle with a pass leaving it: a Q. */
-const Mark = () => (
-  <svg viewBox="0 0 26 26" fill="none" aria-hidden>
-    <circle cx="12" cy="12" r="8.6" stroke="#fff" strokeWidth="2.8" />
-    <path d="M13.5 13.5l10 10" stroke="#ffd21f" strokeWidth="3.4" />
-  </svg>
-);

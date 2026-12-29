@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { DrawingList, DrawingOverlay, DrawLayer } from "./Draw";
-import { Timeline } from "./Timeline";
 import type { Clip, ClipsResponse, Drawing, Playlist, PlaylistItem } from "./types";
 
 const clock = (s: number | null | undefined) => {
   const v = Math.max(0, s ?? 0);
   return `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, "0")}`;
 };
-const teamColour = (t: number | null) => (t === 0 || t === 1 ? `var(--team-${t})` : "var(--muted)");
+const teamColour = (t: number | null) => (t === 0 || t === 1 ? `var(--team-${t})` : "var(--faint)");
 
 /** Plays a list of clips back to back on one video element. */
 const useSequence = (video: React.RefObject<HTMLVideoElement | null>, queue: { start: number; end: number }[]) => {
@@ -80,20 +79,6 @@ export const ClipsTab = ({ id, names, title }: { id: number; names: [string, str
   const current = seq.index >= 0 ? list[seq.index] : null;
   useEffect(() => { if (current) setSel(current); }, [current]);
 
-  const rows = useMemo(() => {
-    const by = new Map<string, { label: string; list: Clip[] }>();
-    for (const c of list) {
-      const r = by.get(c.type) ?? { label: c.label, list: [] };
-      r.list.push(c);
-      by.set(c.type, r);
-    }
-    return [...by.entries()].map(([key, r]) => ({
-      key, label: data?.types.find((t) => t.type === key)?.label ?? r.label,
-      items: r.list.map((c) => ({ id: c.id, start: c.start, end: c.end, team: c.team, colour: c.team === 0 || c.team === 1 ? teamColour(c.team) : "#96a4ad", title: `${clock(c.t ?? c.start)} ${c.text}`, selected: c.id === sel?.id })),
-    }));
-  }, [list, data, sel]);
-  const [dur, setDur] = useState(0);
-
   const updateClip = (c: Clip) => setData((d) => d && { ...d, clips: d.clips.map((x) => (x.id === c.id ? c : x)), tags: Array.from(new Set([...d.tags, ...c.tags])) });
   const flipType = (t: string) => setTypes((s) => { const n = new Set(s); if (n.has(t)) n.delete(t); else n.add(t); return n; });
 
@@ -105,15 +90,31 @@ export const ClipsTab = ({ id, names, title }: { id: number; names: [string, str
   return (
     <div className="stack">
       {!data.complete && (
-        <div className="notice">
-          <p>This match was analysed before the coach tools, so balls lost, pressing and build-up clips are missing. Update the analysis to add them; it reuses the tracking and takes a minute or two.</p>
+        <div className="card row" style={{ justifyContent: "space-between" }}>
+          <p className="muted" style={{ margin: 0 }}>This match was analysed before the coach tools, so balls lost, pressing and build-up clips are missing. Update the analysis to add them; it reuses the tracking and takes a minute or two.</p>
           <button className="btn primary" onClick={() => api.reanalyse(id).then(() => window.location.reload())}>Update the analysis</button>
         </div>
       )}
       <div className="clips-layout">
         <div className="card stack clip-filters">
-          <div className="card-head"><h2>Find moments</h2><span>{list.length} of {data.clips.length}</span></div>
-          <div className="stack" style={{ gap: 6 }}>
+          <div className="card-head"><h2>Find moments</h2><span>{list.length} of {data.clips.length} clips</span></div>
+          {groups.map((g) => (
+            <div key={g}>
+              <div className="eyebrow">{g}</div>
+              <div className="chips">
+                {data.types.filter((t) => t.group === g).map((t) => (
+                  <button key={t.type} className={`chip${types.has(t.type) ? " on" : ""}`} aria-pressed={types.has(t.type)} onClick={() => flipType(t.type)}>
+                    {t.label} <small>{t.count}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div className="row">
+            <button className="btn small" onClick={() => setTypes(new Set())}>All types</button>
+            <button className="btn small" onClick={() => setTypes(new Set(["ball_lost"]))}>Reset</button>
+          </div>
+          <div className="row">
             <select value={team} onChange={(e) => setTeam(e.target.value as typeof team)} aria-label="Team">
               <option value="all">Both teams</option>
               <option value="0">{names[0]}</option>
@@ -128,31 +129,15 @@ export const ClipsTab = ({ id, names, title }: { id: number; names: [string, str
               <option value="">Any tag</option>
               {data.tags.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
-            <input type="search" placeholder="Search labels, comments, tags" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          {groups.map((g) => (
-            <div key={g}>
-              <h3>{g}</h3>
-              <div className="type-list">
-                {data.types.filter((t) => t.group === g).map((t) => (
-                  <button key={t.type} aria-pressed={types.has(t.type)} onClick={() => flipType(t.type)}>
-                    {t.label} <small>{t.count}</small>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-          <div className="row">
-            <button className="btn small" onClick={() => setTypes(new Set())}>All types</button>
-            <button className="btn small" onClick={() => setTypes(new Set(["ball_lost"]))}>Reset</button>
-          </div>
+          <input type="search" placeholder="Search labels, comments, tags" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
 
         <div className="stack">
-          <div className="stage panel-stage">
+          <div className="card" style={{ padding: 0, overflow: "hidden" }}>
             <div className="live-head">
-              <span>{current ? `${seq.index + 1} of ${list.length}: ${current.label}` : `${list.length} clips`}</span>
-              <span className="row">
+              <span><span className="dot" />{current ? `${seq.index + 1} / ${list.length} · ${current.label}` : "Clip player"}</span>
+              <span className="row" style={{ gap: 6 }}>
                 <button className="btn small primary" disabled={!list.length} onClick={() => seq.play(0)}>Play all {list.length}</button>
                 <button className="btn small" disabled={seq.index <= 0} onClick={() => seq.play(seq.index - 1)}>Previous</button>
                 <button className="btn small" disabled={seq.index < 0 || seq.index + 1 >= list.length} onClick={() => seq.play(seq.index + 1)}>Next</button>
@@ -162,13 +147,11 @@ export const ClipsTab = ({ id, names, title }: { id: number; names: [string, str
             </div>
             <div className="vwrap">
               <video ref={video} src={api.file(id, "annotated.mp4")} playsInline controls={!drawing}
-                onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)} onLoadedMetadata={(e) => setDur(e.currentTarget.duration)} />
+                onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)} />
               {drawing && <DrawLayer video={video} matchId={id} t={video.current?.currentTime ?? 0} clipId={sel?.id}
                 onClose={() => setDrawing(false)} onSaved={(d) => setDrawings((x) => [...x, d].sort((a, b) => a.t - b.t))} />}
               {!drawing && overlay && <DrawingOverlay video={video} drawing={overlay} />}
             </div>
-            {!drawing && <Timeline rows={rows} dur={dur} now={now} onSeek={(t) => { if (video.current) video.current.currentTime = t; }}
-              onItem={(cid) => { const i = list.findIndex((c) => c.id === cid); if (i >= 0) { setSel(list[i]!); seq.play(i); } }} />}
           </div>
           {sel && <ClipEditor key={sel.id} id={id} clip={sel} names={names} title={title} onChange={(c) => { setSel(c); updateClip(c); }} />}
           <MarkClip id={id} names={names} video={video} onAdded={() => load()} />
@@ -182,7 +165,7 @@ export const ClipsTab = ({ id, names, title }: { id: number; names: [string, str
               <span>{clock(c.t ?? c.start)}</span>
               <span>
                 <span className="swatch" style={{ background: teamColour(c.team) }} />
-                <b>{c.label}</b> <span className="muted">{c.text.startsWith(c.label) ? c.text.slice(c.label.length) : c.text}</span>
+                <b>{c.label}</b> <span className="muted">{c.text !== c.label ? c.text : ""}</span>
                 {(c.tags.length > 0 || c.comment) && (
                   <span className="clip-tags">{c.tags.map((t) => <span key={t} className="tag">{t}</span>)}{c.comment && <span className="muted"> “{c.comment.slice(0, 60)}”</span>}</span>
                 )}
@@ -251,8 +234,8 @@ const ClipEditor = ({ id, clip, names, title, onChange }: { id: number; clip: Cl
   return (
     <div className="card stack">
       <div className="card-head">
-        <h2><span className="swatch" style={{ background: teamColour(clip.team) }} />{clip.label}, {clock(clip.start)} to {clock(clip.end)}</h2>
-        <span>{clip.team === 0 || clip.team === 1 ? names[clip.team] : ""}{clip.half ? `, ${clip.half === "own" ? "own half" : "opponent's half"}` : ""}</span>
+        <h2><span className="swatch" style={{ background: teamColour(clip.team) }} />{clip.label} · {clock(clip.start)} to {clock(clip.end)}</h2>
+        <span>{clip.team === 0 || clip.team === 1 ? names[clip.team] : ""}{clip.half ? ` · ${clip.half === "own" ? "own half" : "opponent's half"}` : ""}</span>
       </div>
       <p style={{ margin: 0 }}>{clip.text}</p>
       <div className="row">
@@ -328,15 +311,15 @@ export const Playlists = () => {
   return (
     <div className="stack">
       <div className="view-head">
-        <div><h1>Playlists</h1><p className="lede">Clips from one or several matches, in order, to play or export for the team meeting.</p></div>
+        <div><p className="crumbs"><a href="#/">Overview</a> / Clips and playlists</p><h1>Playlists</h1></div>
         <div className="row">
-          <input type="text" placeholder="New playlist name" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 220 }} />
+          <input type="text" placeholder="New playlist name" value={name} onChange={(e) => setName(e.target.value)} />
           <button className="btn primary" onClick={() => api.createPlaylist(name.trim() || "New playlist").then((p) => { setLists((l) => [p, ...(l ?? [])]); setOpen(p.id); setName(""); })}>New playlist</button>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
       {lists && lists.length === 0 && (
-        <div className="lib-none"><h2>No playlists yet</h2><p>Open a match, go to its Clips tab, and add clips to a playlist from there.</p><a className="btn" href="#/matches">Open the match library</a></div>
+        <div className="card"><p className="muted" style={{ margin: 0 }}>No playlists yet. Open a match, go to its Clips tab, and add clips to a playlist from there. A playlist can hold clips from several matches.</p></div>
       )}
       {lists && lists.length > 0 && (
         <div className="playlists-layout">
@@ -401,10 +384,10 @@ const PlaylistView = ({ p, onChange, onDeleted }: { p: Playlist; onChange: (p: P
   const ex = p.export;
   return (
     <div className="stack">
-      <div className="stage panel-stage">
+      <div className="card" style={{ padding: 0, overflow: "hidden" }}>
         <div className="live-head">
-          <span>{it ? `${index + 1} of ${items.length}: ${it.label}, ${it.match_title ?? ""}` : p.name}</span>
-          <span className="row">
+          <span><span className="dot" />{it ? `${index + 1} / ${items.length} · ${it.label} · ${it.match_title ?? ""}` : p.name}</span>
+          <span className="row" style={{ gap: 6 }}>
             <button className="btn small primary" disabled={!items.length} onClick={() => play(0)}>Play all</button>
             <button className="btn small" disabled={index <= 0} onClick={() => play(index - 1)}>Previous</button>
             <button className="btn small" disabled={index < 0 || index + 1 >= items.length} onClick={() => play(index + 1)}>Next</button>
@@ -437,13 +420,13 @@ const PlaylistView = ({ p, onChange, onDeleted }: { p: Playlist; onChange: (p: P
         {err && <p className="error">{err}</p>}
       </div>
       <div className="card">
-        <div className="card-head"><h2>Clips in order</h2><span>{items.length} clips, {clock(p.seconds)}</span></div>
+        <div className="card-head"><h2>Clips in order</h2><span>{items.length} clips · {clock(p.seconds)}</span></div>
         {items.length === 0 && <p className="muted">Empty. Add clips from a match's Clips tab.</p>}
         {items.map((x, i) => (
           <div key={`${x.match_id}-${x.clip_id}-${i}`} className={`event${i === index ? " active" : ""}`} style={{ gridTemplateColumns: "28px minmax(0,1fr) auto" }}>
             <span>{i + 1}</span>
             <span>
-              <button className="linkish" onClick={() => play(i)}><b>{x.label}</b></button> <span className="muted">{x.match_title}, {clock(x.start)} to {clock(x.end)}</span>
+              <button className="linkish" onClick={() => play(i)}><b>{x.label}</b></button> <span className="muted">{x.match_title} · {clock(x.start)} to {clock(x.end)}</span>
               <input type="text" className="note-input" placeholder="Note for this clip" defaultValue={x.note} maxLength={500}
                 onBlur={(e) => { if (e.target.value !== x.note) void save(items.map((y, j) => (j === i ? { ...y, note: e.target.value } : y))); }} />
             </span>
