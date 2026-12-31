@@ -1,3 +1,5 @@
+<img src="docs/animation.svg" width="100%" alt="Players and ball boxed in a camera view of a football pitch, with the same players moving in sync on a flat 2D pitch.">
+
 # TACTIQ AI
 
 Football video in, tactical analysis out. TACTIQ AI finds the players, goalkeepers, referees
